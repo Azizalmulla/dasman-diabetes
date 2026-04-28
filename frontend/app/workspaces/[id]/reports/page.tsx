@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
+import { WorkspaceNav } from "@/components/workspace-nav";
+import { truncatePrefill } from "@/lib/prefill";
 import {
   AgentRun,
   EvidenceSource,
@@ -23,13 +25,14 @@ function finalOutput(run: AgentRun | null): Partial<ReportFinalOutput> | null {
 export default function ReportsPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [finalMessage, setFinalMessage] = useState<Message | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<string[]>([]);
-  const [reportType, setReportType] = useState("research_proposal");
+  const [reportType, setReportType] = useState(searchParams.get("report_type") ?? "research_proposal");
   const [useWorkspaceOutputs, setUseWorkspaceOutputs] = useState(false);
-  const [content, setContent] = useState("");
+  const [content, setContent] = useState(truncatePrefill(searchParams.get("prefill") ?? ""));
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +136,8 @@ export default function ReportsPage() {
             analysis, imaging, internal document RAG, OpenClaw, or broad RAG pipeline is used here.
           </p>
         </div>
+
+        <WorkspaceNav workspaceId={params.id} active="reports" />
 
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={startRun}>

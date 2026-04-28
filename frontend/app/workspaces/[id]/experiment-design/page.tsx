@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
+import { WorkspaceNav } from "@/components/workspace-nav";
+import { encodePrefill, truncatePrefill } from "@/lib/prefill";
 import {
   AgentRun,
   EvidenceSource,
@@ -45,11 +47,12 @@ function finalOutput(run: AgentRun | null): Partial<ExperimentFinalOutput> | nul
 export default function ExperimentDesignerPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [finalMessage, setFinalMessage] = useState<Message | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<string[]>([]);
-  const [idea, setIdea] = useState("");
+  const [idea, setIdea] = useState(truncatePrefill(searchParams.get("prefill") ?? ""));
   const [studyPreference, setStudyPreference] = useState("let_ai_choose");
   const [creativityLevel, setCreativityLevel] = useState("balanced");
   const [loading, setLoading] = useState(true);
@@ -150,6 +153,8 @@ export default function ExperimentDesignerPage() {
             OpenClaw, or broad RAG pipeline is used here.
           </p>
         </div>
+
+        <WorkspaceNav workspaceId={params.id} active="experiment-design" />
 
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={startRun}>
@@ -350,6 +355,14 @@ export default function ExperimentDesignerPage() {
               <List label="Next steps" items={output.next_steps} />
               <p className="text-sm text-slate-300">Contribution: {output.expected_contribution}</p>
               <p className="text-sm text-slate-300">Publication angle: {output.publication_angle}</p>
+              <a
+                className="inline-block text-sm text-cyan-200"
+                href={`/workspaces/${params.id}/reports?report_type=study_design_report&prefill=${encodePrefill(
+                  `${output.study_title}\n\n${output.research_question}\n\n${output.data_collection_plan}\n\n${output.statistical_analysis_plan}`,
+                )}`}
+              >
+                Send to Report Builder
+              </a>
             </ResultCard>
 
             <ResultCard title="Sources Used">

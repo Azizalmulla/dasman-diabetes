@@ -1,68 +1,104 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
-import { Message, Workspace, apiRequest, clearAuth, getAccessToken } from "@/lib/api";
+import { WorkspaceNav } from "@/components/workspace-nav";
+import {
+  Workspace,
+  WorkspaceArtifact,
+  WorkspaceOverview,
+  WorkspaceRecentAnalysisJob,
+  WorkspaceRecentDataset,
+  WorkspaceRecentReport,
+  WorkspaceRecentRun,
+  apiRequest,
+  clearAuth,
+  getAccessToken,
+} from "@/lib/api";
 
 const moduleCards = [
   {
     name: "Discovery Lab",
     href: "discovery-lab",
-    enabled: true,
+    status: "Ready",
     description: "Creative hypothesis generation with source-linked external evidence.",
-    cta: "Open Discovery Lab",
+    cta: "Generate hypotheses",
   },
   {
     name: "Literature Intelligence",
     href: "literature",
-    enabled: true,
+    status: "Ready",
     description: "Search, organize, and critique diabetes literature with source-linked evidence.",
-    cta: "Open Literature Intelligence",
+    cta: "Review literature",
   },
   {
     name: "Novelty Radar",
     href: "novelty",
-    enabled: true,
+    status: "Ready",
     description: "Assess whether an idea is common, partially studied, or underexplored.",
-    cta: "Open Novelty Radar",
+    cta: "Check novelty",
   },
   {
     name: "Dataset Explorer",
     href: "datasets",
-    enabled: true,
-    description: "Upload CSV/Excel data for profiling and research-angle suggestions.",
-    cta: "Open Dataset Explorer",
+    status: "Ready",
+    description: "Upload CSV/Excel data for profiling and safe exploratory analysis jobs.",
+    cta: "Explore data",
   },
-  { name: "Imaging Assistant", href: "#", enabled: false, description: "", cta: "" },
   {
     name: "Experiment Designer",
     href: "experiment-design",
-    enabled: true,
+    status: "Ready",
     description: "Turn a diabetes research idea into a structured study design.",
-    cta: "Open Experiment Designer",
+    cta: "Design a study",
   },
   {
     name: "Report Builder",
     href: "reports",
-    enabled: true,
+    status: "Ready",
     description: "Draft polished research documents from workspace ideas and outputs.",
-    cta: "Open Report Builder",
+    cta: "Build report",
+  },
+  {
+    name: "Imaging Assistant",
+    href: "#",
+    status: "Planned",
+    description: "Future module. Imaging is outside the current phase.",
+    cta: "",
   },
 ];
 
 function visibilityLabel(visibility: Workspace["visibility"]) {
-  return visibility === "organization" ? "Organization label (access later)" : "Private";
+  return visibility === "organization" ? "Organization" : "Private";
+}
+
+function formatDate(value: string | null) {
+  return value ? new Date(value).toLocaleString() : "not finished";
+}
+
+function safeErrorText(error: string | null) {
+  return error ? "Run failed. Review server logs for technical details." : null;
+}
+
+function statusClass(status: string) {
+  if (status === "completed" || status === "succeeded" || status === "ready" || status === "profiled") {
+    return "bg-emerald-300/15 text-emerald-100";
+  }
+  if (status === "failed") {
+    return "bg-red-400/15 text-red-100";
+  }
+  if (status === "running" || status === "profiling") {
+    return "bg-cyan-300/15 text-cyan-100";
+  }
+  return "bg-slate-800 text-slate-300";
 }
 
 export default function WorkspaceDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [messageText, setMessageText] = useState("");
+  const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -72,14 +108,8 @@ export default function WorkspaceDetailPage() {
       return;
     }
 
-    Promise.all([
-      apiRequest<{ workspace: Workspace }>(`/api/workspaces/${params.id}`, { token }),
-      apiRequest<{ messages: Message[] }>(`/api/workspaces/${params.id}/messages`, { token }),
-    ])
-      .then(([workspaceResponse, messageResponse]) => {
-        setWorkspace(workspaceResponse.workspace);
-        setMessages(messageResponse.messages);
-      })
+    apiRequest<WorkspaceOverview>(`/api/workspaces/${params.id}/overview`, { token })
+      .then((response) => setOverview(response))
       .catch((err) => {
         if (err instanceof Error && err.message === "Invalid authentication credentials") {
           clearAuth();
@@ -91,39 +121,11 @@ export default function WorkspaceDetailPage() {
       .finally(() => setLoading(false));
   }, [params.id, router]);
 
-  async function sendMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const token = getAccessToken();
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
-
-    setSubmitting(true);
-    setError(null);
-    try {
-      const response = await apiRequest<{ message: Message }>(
-        `/api/workspaces/${params.id}/messages`,
-        {
-          method: "POST",
-          token,
-          body: JSON.stringify({ content_md: messageText }),
-        },
-      );
-      setMessages((current) => [...current, response.message]);
-      setMessageText("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send message");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   if (loading) {
     return <main className="min-h-screen bg-slate-950 p-8 text-slate-50">Loading...</main>;
   }
 
-  if (error || !workspace) {
+  if (error || !overview) {
     return (
       <main className="min-h-screen bg-slate-950 p-8 text-slate-50">
         <a className="text-cyan-200" href="/dashboard">
@@ -134,44 +136,49 @@ export default function WorkspaceDetailPage() {
     );
   }
 
+  const workspace = overview.workspace;
+
   return (
     <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-50">
-      <section className="mx-auto max-w-6xl">
+      <section className="mx-auto max-w-7xl">
         <a className="text-cyan-200" href="/dashboard">
           Back to dashboard
         </a>
         <div className="mt-8 rounded-3xl border border-slate-800 bg-slate-900/70 p-8">
           <div className="flex flex-wrap gap-2 text-xs uppercase tracking-[0.18em]">
-            <span className="rounded-full bg-cyan-300/10 px-3 py-1 text-cyan-200">
-              {workspace.type}
-            </span>
-            <span className="rounded-full bg-slate-800 px-3 py-1 text-slate-300">
-              {workspace.status}
-            </span>
-            <span className="rounded-full bg-slate-800 px-3 py-1 text-slate-300">
-              {visibilityLabel(workspace.visibility)}
-            </span>
+            <Badge>{workspace.type}</Badge>
+            <Badge>{workspace.status}</Badge>
+            <Badge>{visibilityLabel(workspace.visibility)}</Badge>
           </div>
           <h1 className="mt-5 text-4xl font-semibold">{workspace.name}</h1>
           <p className="mt-3 max-w-3xl text-slate-400">
-            Workspace shell only. Module cards are placeholders until agent workflows are approved.
+            Connected research workstation for hypothesis generation, literature review, novelty
+            checking, dataset exploration, study design, and report drafting. Outputs are research
+            support only and require expert validation.
           </p>
         </div>
 
-        <section className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <WorkspaceNav workspaceId={params.id} active="overview" />
+
+        <section className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <Metric label="Recent runs" value={overview.recent_agent_runs.length} />
+          <Metric label="Saved outputs" value={overview.saved_outputs.length} />
+          <Metric label="Reports" value={overview.recent_reports.length} />
+          <Metric label="Datasets" value={overview.recent_datasets.length} />
+        </section>
+
+        <section className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {moduleCards.map((module) => (
-            <article
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6"
-              key={module.name}
-            >
-              <p className="text-sm uppercase tracking-[0.2em] text-cyan-300">Module</p>
+            <article className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" key={module.name}>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm uppercase tracking-[0.2em] text-cyan-300">Module</p>
+                <span className={`rounded-full px-3 py-1 text-xs ${statusClass(module.status.toLowerCase())}`}>
+                  {module.status}
+                </span>
+              </div>
               <h2 className="mt-3 text-2xl font-semibold">{module.name}</h2>
-              <p className="mt-3 text-sm text-slate-400">
-                {module.enabled
-                  ? module.description
-                  : "UI placeholder. No agent, GPT, retrieval, or external tool behavior is implemented."}
-              </p>
-              {module.enabled ? (
+              <p className="mt-3 text-sm text-slate-400">{module.description}</p>
+              {module.href !== "#" ? (
                 <a className="mt-5 inline-block text-cyan-200" href={`/workspaces/${params.id}/${module.href}`}>
                   {module.cta}
                 </a>
@@ -180,41 +187,161 @@ export default function WorkspaceDetailPage() {
           ))}
         </section>
 
-        <section className="mt-8">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-            <h2 className="text-2xl font-semibold">Workspace Messages</h2>
-            <div className="mt-5 space-y-4">
-              {messages.map((message) => (
-                <article className="rounded-xl border border-slate-800 bg-slate-950 p-4" key={message.id}>
-                  <div className="text-xs uppercase tracking-[0.18em] text-cyan-300">
-                    {message.role}
-                    {message.agent_run_id ? " / linked agent run" : ""}
-                  </div>
-                  <p className="mt-3 whitespace-pre-wrap text-sm text-slate-200">{message.content_md}</p>
-                </article>
-              ))}
-              {!messages.length ? <p className="text-sm text-slate-400">No messages yet.</p> : null}
-            </div>
+        <section className="mt-8 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+          <Panel title="Saved Research Outputs">
+            {overview.saved_outputs.length ? (
+              <div className="space-y-3">
+                {overview.saved_outputs.map((artifact) => (
+                  <ArtifactCard artifact={artifact} key={`${artifact.artifact_type}-${artifact.id}`} />
+                ))}
+              </div>
+            ) : (
+              <EmptyText>No saved outputs yet. Start a module run to create research artifacts.</EmptyText>
+            )}
+          </Panel>
 
-            <form className="mt-6 space-y-3" onSubmit={sendMessage}>
-              <textarea
-                className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm"
-                value={messageText}
-                onChange={(event) => setMessageText(event.target.value)}
-                placeholder="Add a workspace message"
-                required
-              />
-              <button
-                className="rounded-lg bg-slate-100 px-4 py-2 font-medium text-slate-950 disabled:opacity-60"
-                disabled={submitting}
-                type="submit"
-              >
-                Send message
-              </button>
-            </form>
-          </div>
+          <Panel title="Recent Agent Runs">
+            {overview.recent_agent_runs.length ? (
+              <div className="space-y-3">
+                {overview.recent_agent_runs.map((run) => (
+                  <RunCard run={run} key={run.id} />
+                ))}
+              </div>
+            ) : (
+              <EmptyText>No recent agent runs.</EmptyText>
+            )}
+          </Panel>
+        </section>
+
+        <section className="mt-8 grid gap-6 lg:grid-cols-3">
+          <Panel title="Recent Reports">
+            {overview.recent_reports.length ? (
+              <div className="space-y-3">
+                {overview.recent_reports.map((report) => (
+                  <ReportCard report={report} key={report.id} />
+                ))}
+              </div>
+            ) : (
+              <EmptyText>No reports generated yet.</EmptyText>
+            )}
+          </Panel>
+
+          <Panel title="Recent Datasets">
+            {overview.recent_datasets.length ? (
+              <div className="space-y-3">
+                {overview.recent_datasets.map((dataset) => (
+                  <DatasetCard dataset={dataset} key={dataset.id} />
+                ))}
+              </div>
+            ) : (
+              <EmptyText>No datasets uploaded yet.</EmptyText>
+            )}
+          </Panel>
+
+          <Panel title="Dataset Analysis Jobs">
+            {overview.recent_analysis_jobs.length ? (
+              <div className="space-y-3">
+                {overview.recent_analysis_jobs.map((job) => (
+                  <AnalysisJobCard job={job} key={job.id} />
+                ))}
+              </div>
+            ) : (
+              <EmptyText>No dataset analysis jobs yet.</EmptyText>
+            )}
+          </Panel>
         </section>
       </section>
     </main>
   );
+}
+
+function Badge({ children }: { children: ReactNode }) {
+  return <span className="rounded-full bg-slate-800 px-3 py-1 text-slate-300">{children}</span>;
+}
+
+function Metric({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+      <p className="text-xs uppercase tracking-[0.18em] text-slate-500">{label}</p>
+      <p className="mt-2 text-3xl font-semibold">{value}</p>
+    </div>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+      <h2 className="text-2xl font-semibold">{title}</h2>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function ArtifactCard({ artifact }: { artifact: WorkspaceArtifact }) {
+  return (
+    <article className="rounded-xl bg-slate-950 p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium text-slate-100">{artifact.title}</p>
+        <span className="rounded-full bg-cyan-300/10 px-2 py-1 text-xs text-cyan-100">
+          {artifact.artifact_type.replaceAll("_", " ")}
+        </span>
+      </div>
+      <p className="mt-2 text-xs text-slate-400">{artifact.source_label} · {formatDate(artifact.created_at)}</p>
+      <p className="mt-2 text-slate-300">{artifact.excerpt}</p>
+    </article>
+  );
+}
+
+function RunCard({ run }: { run: WorkspaceRecentRun }) {
+  return (
+    <article className="rounded-xl bg-slate-950 p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium text-slate-100">{run.mode.replaceAll("_", " ")}</p>
+        <span className={`rounded-full px-2 py-1 text-xs ${statusClass(run.status)}`}>{run.status}</span>
+      </div>
+      <p className="mt-2 text-xs text-slate-400">{formatDate(run.started_at)}</p>
+      <p className="mt-2 text-slate-300">{run.prompt || "No prompt stored."}</p>
+      {safeErrorText(run.error) ? <p className="mt-2 text-xs text-red-300">{safeErrorText(run.error)}</p> : null}
+    </article>
+  );
+}
+
+function ReportCard({ report }: { report: WorkspaceRecentReport }) {
+  return (
+    <article className="rounded-xl bg-slate-950 p-4 text-sm">
+      <p className="font-medium text-slate-100">{report.title}</p>
+      <p className="mt-1 text-xs text-slate-400">
+        {report.kind.replaceAll("_", " ")} · {report.status} · {formatDate(report.created_at)}
+      </p>
+      <p className="mt-2 text-slate-300">{report.excerpt}</p>
+    </article>
+  );
+}
+
+function DatasetCard({ dataset }: { dataset: WorkspaceRecentDataset }) {
+  return (
+    <article className="rounded-xl bg-slate-950 p-4 text-sm">
+      <p className="font-medium text-slate-100">{dataset.filename ?? dataset.id}</p>
+      <p className="mt-1 text-xs text-slate-400">
+        {dataset.status} · {dataset.row_count ?? "?"} rows · {dataset.column_count ?? "?"} columns
+      </p>
+    </article>
+  );
+}
+
+function AnalysisJobCard({ job }: { job: WorkspaceRecentAnalysisJob }) {
+  return (
+    <article className="rounded-xl bg-slate-950 p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium text-slate-100">{job.analysis_type.replaceAll("_", " ")}</p>
+        <span className={`rounded-full px-2 py-1 text-xs ${statusClass(job.status)}`}>{job.status}</span>
+      </div>
+      <p className="mt-2 text-slate-300">{job.question}</p>
+      <p className="mt-1 text-xs text-slate-400">{formatDate(job.created_at)}</p>
+    </article>
+  );
+}
+
+function EmptyText({ children }: { children: ReactNode }) {
+  return <p className="text-sm text-slate-400">{children}</p>;
 }

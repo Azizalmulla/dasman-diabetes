@@ -642,6 +642,42 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
 
 
 @pytest.mark.asyncio
+async def test_workspace_overview_lists_recent_runs_and_saved_outputs(client: AsyncClient) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    other = await register_user(client, email="other@example.com")
+    workspace = await create_workspace(client, admin, name="Overview")
+    run_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(admin),
+        json={
+            "mode": "discovery_lab",
+            "creativity_level": "balanced",
+            "prompt": "overview artifact check",
+        },
+    )
+    assert run_response.status_code == 200, run_response.text
+
+    overview_response = await client.get(
+        f"/api/workspaces/{workspace['id']}/overview",
+        headers=auth_headers(admin),
+    )
+
+    assert overview_response.status_code == 200, overview_response.text
+    overview = overview_response.json()
+    assert overview["workspace"]["id"] == workspace["id"]
+    assert overview["recent_agent_runs"][0]["mode"] == "discovery_lab"
+    assert overview["recent_agent_runs"][0]["prompt"] == "overview artifact check"
+    assert overview["saved_outputs"]
+    assert overview["saved_outputs"][0]["artifact_type"] == "hypothesis"
+
+    no_access_response = await client.get(
+        f"/api/workspaces/{workspace['id']}/overview",
+        headers=auth_headers(other),
+    )
+    assert no_access_response.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_novelty_radar_requires_workspace_access_and_emits_audit_events(
     client: AsyncClient,
     sessionmaker_fixture: async_sessionmaker,

@@ -3,6 +3,8 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
+import { WorkspaceNav } from "@/components/workspace-nav";
+import { encodePrefill } from "@/lib/prefill";
 import {
   AgentRun,
   AnalysisJob,
@@ -287,6 +289,8 @@ export default function DatasetExplorerPage() {
           </p>
         </div>
 
+        <WorkspaceNav workspaceId={params.id} active="datasets" />
+
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <div className="space-y-6">
             <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={uploadDataset}>
@@ -549,6 +553,23 @@ export default function DatasetExplorerPage() {
                 items={arrayOfStrings(latestAnalysisJob.result_json.limitations)}
               />
               <List label="Warnings" items={arrayOfStrings(latestAnalysisJob.result_json.warnings)} />
+              <a
+                className="inline-block text-sm text-cyan-200"
+                href={`/workspaces/${params.id}/reports?report_type=internal_research_memo&prefill=${encodePrefill(
+                  JSON.stringify(
+                    {
+                      question: latestAnalysisJob.question,
+                      analysis_type: latestAnalysisJob.analysis_type,
+                      result: latestAnalysisJob.result_json.result,
+                      interpretation: latestAnalysisJob.result_json.gpt_interpretation,
+                    },
+                    null,
+                    2,
+                  ),
+                )}`}
+              >
+                Send analysis result to Report Builder
+              </a>
             </ResultCard>
           </section>
         ) : null}

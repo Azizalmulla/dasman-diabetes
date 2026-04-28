@@ -3,6 +3,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
+import { AgentRunTimeline } from "@/components/agent-run-timeline";
+import { WorkspaceNav } from "@/components/workspace-nav";
+import { encodePrefill } from "@/lib/prefill";
 import {
   AgentRun,
   AiGeneratedReasoning,
@@ -196,6 +199,8 @@ export default function DiscoveryLabPage() {
           </p>
         </div>
 
+        <WorkspaceNav workspaceId={params.id} active="discovery-lab" />
+
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={startRun}>
             <label className="block text-sm">
@@ -232,48 +237,7 @@ export default function DiscoveryLabPage() {
 
           <aside className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <h2 className="text-2xl font-semibold">Timeline</h2>
-            {latestRun ? <p className="mt-3 text-sm text-slate-400">Status: {latestRun.status}</p> : null}
-            {latestRun ? (
-              <p className="mt-2 rounded-lg bg-slate-950 p-3 text-sm text-cyan-100">
-                Evidence status: {evidenceStatus(latestRun)}
-              </p>
-            ) : null}
-            {latestRun ? (
-              <ol className="mt-4 space-y-2">
-                {latestRun.steps.map((step) => (
-                  <li className="rounded-lg bg-slate-950 p-3 text-sm" key={step.id}>
-                    {step.ordinal}. {step.agent_name} - {step.status}
-                    {step.prompt_name ? (
-                      <span className="block text-xs text-slate-400">
-                        Prompt: {step.prompt_name} {step.prompt_version}
-                      </span>
-                    ) : null}
-                    {step.tool_calls.length ? (
-                      <span className="block text-xs text-amber-200">
-                        {step.tool_calls.length} evidence tool call
-                        {step.tool_calls.length === 1 ? "" : "s"} recorded
-                      </span>
-                    ) : null}
-                    {step.tool_calls.some((toolCall) => toolCall.error) ? (
-                      <span className="block text-xs text-red-300">One or more tool errors captured</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="mt-4 text-sm text-slate-400">No run yet.</p>
-            )}
-
-            {timelineEvents.length ? (
-              <div className="mt-6">
-                <p className="text-sm font-medium">SSE replay</p>
-                <ol className="mt-3 space-y-1 text-xs text-slate-400">
-                  {timelineEvents.map((eventName, index) => (
-                    <li key={`${eventName}-${index}`}>{eventName}</li>
-                  ))}
-                </ol>
-              </div>
-            ) : null}
+            <AgentRunTimeline run={latestRun} events={timelineEvents} />
           </aside>
         </section>
 
@@ -461,6 +425,20 @@ export default function DiscoveryLabPage() {
                       <p className="mt-2 text-xs text-slate-400">
                         Validation needed: {hypothesis.validation_needed}
                       </p>
+                      <div className="mt-4 flex flex-wrap gap-3 text-xs">
+                        <a
+                          className="text-cyan-200"
+                          href={`/workspaces/${params.id}/novelty?prefill=${encodePrefill(hypothesis.hypothesis)}`}
+                        >
+                          Send to Novelty Radar
+                        </a>
+                        <a
+                          className="text-cyan-200"
+                          href={`/workspaces/${params.id}/experiment-design?prefill=${encodePrefill(hypothesis.hypothesis)}`}
+                        >
+                          Send to Experiment Designer
+                        </a>
+                      </div>
                     </li>
                   ))}
                 </ol>

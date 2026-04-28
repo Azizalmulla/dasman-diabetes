@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 
+import { WorkspaceNav } from "@/components/workspace-nav";
+import { encodePrefill, truncatePrefill } from "@/lib/prefill";
 import {
   AgentRun,
   EvidenceSource,
@@ -52,11 +54,12 @@ function scoreWidth(score: number | undefined) {
 export default function NoveltyRadarPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [finalMessage, setFinalMessage] = useState<Message | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<string[]>([]);
-  const [idea, setIdea] = useState("");
+  const [idea, setIdea] = useState(truncatePrefill(searchParams.get("prefill") ?? ""));
   const [strictnessLevel, setStrictnessLevel] = useState("balanced");
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -156,6 +159,8 @@ export default function NoveltyRadarPage() {
             imaging, OpenClaw, or broad RAG pipeline is used here.
           </p>
         </div>
+
+        <WorkspaceNav workspaceId={params.id} active="novelty" />
 
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={startRun}>
@@ -304,6 +309,12 @@ export default function NoveltyRadarPage() {
                     <p className="mt-2 text-xs text-amber-100">
                       Validation needed: {angle.validation_needed}
                     </p>
+                    <a
+                      className="mt-3 inline-block text-xs text-cyan-200"
+                      href={`/workspaces/${params.id}/experiment-design?prefill=${encodePrefill(angle.modified_idea)}`}
+                    >
+                      Send to Experiment Designer
+                    </a>
                   </div>
                 ))
               ) : (

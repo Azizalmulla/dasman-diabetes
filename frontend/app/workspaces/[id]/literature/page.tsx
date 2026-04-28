@@ -3,6 +3,8 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
+import { AgentRunTimeline } from "@/components/agent-run-timeline";
+import { WorkspaceNav } from "@/components/workspace-nav";
 import {
   AgentRun,
   EvidenceSource,
@@ -26,11 +28,6 @@ function evidenceOutput(run: AgentRun | null) {
 function evidenceSources(run: AgentRun | null): EvidenceSource[] {
   const sources = evidenceOutput(run)?.sources;
   return Array.isArray(sources) ? (sources as EvidenceSource[]) : [];
-}
-
-function evidenceStatus(run: AgentRun | null) {
-  const status = evidenceOutput(run)?.evidence_status;
-  return typeof status === "string" ? status : "not run";
 }
 
 function toolWarnings(run: AgentRun | null): string[] {
@@ -161,6 +158,8 @@ export default function LiteratureIntelligencePage() {
           </p>
         </div>
 
+        <WorkspaceNav workspaceId={params.id} active="literature" />
+
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
           <form className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6" onSubmit={startRun}>
             <label className="block text-sm">
@@ -199,35 +198,7 @@ export default function LiteratureIntelligencePage() {
 
           <aside className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <h2 className="text-2xl font-semibold">Timeline</h2>
-            {latestRun ? <p className="mt-3 text-sm text-slate-400">Status: {latestRun.status}</p> : null}
-            {latestRun ? (
-              <p className="mt-2 rounded-lg bg-slate-950 p-3 text-sm text-cyan-100">
-                Evidence status: {evidenceStatus(latestRun)}
-              </p>
-            ) : null}
-            {latestRun ? (
-              <ol className="mt-4 space-y-2">
-                {latestRun.steps.map((step) => (
-                  <li className="rounded-lg bg-slate-950 p-3 text-sm" key={step.id}>
-                    {step.ordinal}. {step.agent_name} - {step.status}
-                    {step.prompt_name ? (
-                      <span className="block text-xs text-slate-400">
-                        Prompt: {step.prompt_name} {step.prompt_version}
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="mt-4 text-sm text-slate-400">No literature run yet.</p>
-            )}
-            {timelineEvents.length ? (
-              <ol className="mt-5 space-y-1 text-xs text-slate-400">
-                {timelineEvents.map((eventName, index) => (
-                  <li key={`${eventName}-${index}`}>{eventName}</li>
-                ))}
-              </ol>
-            ) : null}
+            <AgentRunTimeline run={latestRun} events={timelineEvents} emptyLabel="No literature run yet." />
           </aside>
         </section>
 

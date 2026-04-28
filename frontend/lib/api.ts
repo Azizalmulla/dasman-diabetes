@@ -424,6 +424,64 @@ export type AnalysisJob = {
   finished_at: string | null;
 };
 
+export type WorkspaceRecentRun = {
+  id: string;
+  mode: string;
+  status: string;
+  prompt: string;
+  evidence_status: string | null;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+};
+
+export type WorkspaceRecentReport = {
+  id: string;
+  kind: string;
+  status: string;
+  title: string;
+  excerpt: string;
+  created_at: string;
+};
+
+export type WorkspaceRecentDataset = {
+  id: string;
+  status: string;
+  filename: string | null;
+  row_count: number | null;
+  column_count: number | null;
+  created_at: string;
+};
+
+export type WorkspaceRecentAnalysisJob = {
+  id: string;
+  dataset_id: string;
+  question: string;
+  analysis_type: string;
+  status: string;
+  created_at: string;
+  finished_at: string | null;
+};
+
+export type WorkspaceArtifact = {
+  id: string;
+  artifact_type: string;
+  title: string;
+  excerpt: string;
+  source_label: string;
+  created_at: string;
+  agent_run_id: string | null;
+};
+
+export type WorkspaceOverview = {
+  workspace: Workspace;
+  recent_agent_runs: WorkspaceRecentRun[];
+  recent_reports: WorkspaceRecentReport[];
+  recent_datasets: WorkspaceRecentDataset[];
+  recent_analysis_jobs: WorkspaceRecentAnalysisJob[];
+  saved_outputs: WorkspaceArtifact[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(
