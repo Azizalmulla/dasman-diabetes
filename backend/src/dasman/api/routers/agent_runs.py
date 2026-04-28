@@ -10,14 +10,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.api.deps import get_current_user
+from dasman.agents.orchestrator import AgentContext, DiscoveryLabOrchestrator, render_discovery_markdown
+from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
 from dasman.db.models.content import Message
-from dasman.db.models.enums import MessageRole, RunStatus, StepStatus
+from dasman.db.models.enums import AgentRunMode, MessageRole, RunStatus
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
+from dasman.llm.prompts import PromptRegistry
+from dasman.llm.registry import LLMRegistry, build_llm_registry
 from dasman.schemas.agent_run import (
     AgentRunCreateRequest,
     AgentRunOut,
@@ -28,16 +32,12 @@ from dasman.schemas.agent_run import (
 
 router = APIRouter(tags=["agent-runs"])
 
-STUB_FINAL_RESPONSE = """## Stubbed Infrastructure Run
+def get_llm_registry(settings: Settings = Depends(get_settings)) -> LLMRegistry:
+    return build_llm_registry(settings)
 
-This is a deterministic Phase 1C infrastructure run. It did not call GPT, real external tools,
-scientific databases, RAG, or real agent logic.
 
-The persisted trace demonstrates the future run shape only: router, planner, hypothesis, critic,
-safety, and final response.
-
-This is not a real research conclusion.
-"""
+def get_prompt_registry(settings: Settings = Depends(get_settings)) -> PromptRegistry:
+    return PromptRegistry(settings.prompt_registry_path)
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -136,9 +136,16 @@ async def create_agent_run(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
+    llm_registry: LLMRegistry = Depends(get_llm_registry),
+    prompt_registry: PromptRegistry = Depends(get_prompt_registry),
 ) -> AgentRunResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
+    if payload.mode != AgentRunMode.DISCOVERY_LAB:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only Discovery Lab runs are supported in Phase 1D",
+        )
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -148,12 +155,13 @@ async def create_agent_run(
         creativity_level=payload.creativity_level,
         input_json={
             "prompt": payload.prompt,
-            "stubbed": True,
-            "notice": "Phase 1C deterministic infrastructure run only.",
+            "workflow": "discovery_lab",
+            "evidence_status": "stubbed_example_evidence",
+            "notice": "Phase 1D Discovery Lab skeleton. Evidence tools are stubbed.",
         },
         status=RunStatus.RUNNING,
-        model_profile="stub",
-        model_used="deterministic-stub",
+        model_profile="discovery_lab_phase_1d",
+        model_used=None,
         input_tokens=0,
         output_tokens=0,
         estimated_cost=Decimal("0"),
@@ -194,98 +202,82 @@ async def create_agent_run(
         metadata={"workspace_id": str(workspace_id), "mode": payload.mode.value, "stubbed": True},
         request=request,
     )
-
-    step_specs = [
-        (
-            "router",
-            {"classification": payload.mode.value},
-            {"decision": "stubbed route selected", "stubbed": True},
-        ),
-        (
-            "planner",
-            {"goal": payload.prompt},
-            {"plan": ["stub router", "stub hypothesis", "stub critic", "stub safety"], "stubbed": True},
-        ),
-        (
-            "hypothesis",
-            {"goal": payload.prompt, "creativity_level": payload.creativity_level.value},
-            {
-                "hypothesis": "Stubbed hypothesis placeholder for infrastructure validation only.",
-                "stubbed": True,
-            },
-        ),
-        (
-            "critic",
-            {"hypothesis": "stubbed hypothesis"},
-            {"critique": "No scientific critique was performed. Stub trace only.", "stubbed": True},
-        ),
-        (
-            "safety",
-            {"response": "stubbed response"},
-            {"review": "Research-use safety placeholder. No clinical review performed.", "stubbed": True},
-        ),
-        (
-            "final_response",
-            {"assembled_from_steps": True},
-            {"content_md": STUB_FINAL_RESPONSE, "stubbed": True},
-        ),
-    ]
-
-    for ordinal, (agent_name, step_input, step_output) in enumerate(step_specs, start=1):
-        step_time = datetime.now(UTC)
-        step = AgentStep(
-            agent_run_id=agent_run.id,
-            ordinal=ordinal,
-            agent_name=agent_name,
-            input_json=step_input,
-            output_json=step_output,
-            status=StepStatus.SUCCEEDED,
-            prompt_name=f"stub_{agent_name}",
-            prompt_version="phase-1c",
-            started_at=step_time,
-            finished_at=step_time,
-        )
-        db.add(step)
-        await db.flush()
-
-        if agent_name == "hypothesis":
-            db.add(
-                ToolCall(
-                    agent_step_id=step.id,
-                    tool_name="stub_evidence_lookup",
-                    is_stubbed=True,
-                    input_json={"query": payload.prompt},
-                    output_json={
-                        "notice": "stubbed/example evidence only; no external search was performed",
-                        "items": [],
-                    },
-                    latency_ms=0,
-                    estimated_cost=Decimal("0"),
-                )
-            )
-
-    assistant_message = Message(
-        workspace_id=workspace_id,
-        author_id=None,
-        role=MessageRole.ASSISTANT,
-        content_md=STUB_FINAL_RESPONSE,
-        agent_run_id=agent_run.id,
-    )
-    db.add(assistant_message)
-    agent_run.status = RunStatus.SUCCEEDED
-    agent_run.finished_at = datetime.now(UTC)
-    await db.flush()
-
     await write_audit_log(
         db,
-        action="agent_run.complete",
-        actor_kind="system",
+        action="discovery_lab.run.create",
+        actor_kind="user",
         actor_user_id=current_user.id,
         entity_type="agent_run",
         entity_id=agent_run.id,
-        metadata={"workspace_id": str(workspace_id), "stubbed": True},
+        metadata={"workspace_id": str(workspace_id), "creativity_level": payload.creativity_level.value},
         request=request,
     )
+
+    orchestrator = DiscoveryLabOrchestrator(
+        AgentContext(
+            db=db,
+            workspace=workspace,
+            user=current_user,
+            llm=llm_registry,
+            prompts=prompt_registry,
+        )
+    )
+    try:
+        final_output = await orchestrator.run(
+            agent_run,
+            prompt=payload.prompt,
+            creativity_level=payload.creativity_level.value,
+        )
+        assistant_message = Message(
+            workspace_id=workspace_id,
+            author_id=None,
+            role=MessageRole.ASSISTANT,
+            content_md=render_discovery_markdown(final_output),
+            agent_run_id=agent_run.id,
+        )
+        db.add(assistant_message)
+        await db.flush()
+        await write_audit_log(
+            db,
+            action="agent_run.complete",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace_id), "workflow": "discovery_lab"},
+            request=request,
+        )
+        await write_audit_log(
+            db,
+            action="discovery_lab.run.complete",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace_id), "evidence_status": "stubbed_example_evidence"},
+            request=request,
+        )
+    except Exception:
+        await write_audit_log(
+            db,
+            action="agent_run.fail",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace_id), "workflow": "discovery_lab"},
+            request=request,
+        )
+        await write_audit_log(
+            db,
+            action="discovery_lab.run.fail",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace_id)},
+            request=request,
+        )
     await db.commit()
     await db.refresh(agent_run)
     return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))

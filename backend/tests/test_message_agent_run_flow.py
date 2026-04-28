@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from dasman.api.routers.agent_runs import get_llm_registry, get_prompt_registry
 from dasman.config import Settings
 from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
@@ -16,6 +17,9 @@ from dasman.db.models.enums import MessageRole, WorkspaceMemberRole
 from dasman.db.models.user import Role, User, UserRole
 from dasman.db.models.workspace import WorkspaceMember
 from dasman.db.session import get_db_session
+from dasman.llm.prompts import PromptRegistry
+from dasman.llm.provider import LLMCompletion, LLMMessage, LLMProviderError
+from dasman.llm.registry import LLMRegistry, ModelRegistry
 from dasman.main import create_app
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -24,6 +28,98 @@ pytestmark = pytest.mark.skipif(
     not TEST_DATABASE_URL,
     reason="Set TEST_DATABASE_URL to run message/agent-run integration tests against Postgres.",
 )
+
+
+class FakeLLMProvider:
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: list[LLMMessage],
+        response_format: str | None = None,
+        temperature: float = 0.2,
+    ) -> LLMCompletion:
+        system_prompt = messages[0].content
+        if "Router Prompt" in system_prompt:
+            content = '{"workflow":"discovery_lab","research_goal":"interpreted","reason":"test"}'
+        elif "Planner Prompt" in system_prompt:
+            content = '{"plan":["route","synthesize"],"key_domains":["HbA1c"],"stub_evidence_queries":["HbA1c"]}'
+        elif "Discovery Synthesis Prompt" in system_prompt:
+            content = """
+            {
+              "research_goal_interpretation": "interpreted",
+              "creativity_level": "balanced",
+              "generated_hypotheses": [
+                {
+                  "hypothesis": "Test hypothesis",
+                  "why_it_matters": "It matters PMID: 123456",
+                  "possible_mechanism": "Possible mechanism",
+                  "novelty_score": 3,
+                  "impact_score": 4,
+                  "feasibility_score": 3,
+                  "evidence_strength": "weak",
+                  "required_data": ["dataset"],
+                  "confounders": ["confounder"],
+                  "next_experiment": "pilot study",
+                  "critic_review": "pending"
+                }
+              ],
+              "overall_limitations": ["stubbed evidence"],
+              "suggested_next_steps": ["connect real tools"],
+              "evidence_status": "stubbed_example_evidence"
+            }
+            """
+        elif "Critic Prompt" in system_prompt:
+            content = """
+            {
+              "critic_reviews": [
+                {
+                  "hypothesis_index": 0,
+                  "weak_assumptions": ["assumption"],
+                  "possible_confounders": ["confounder"],
+                  "missing_evidence": ["real literature"],
+                  "feasibility_risks": ["data access"],
+                  "ethical_or_safety_notes": ["research use only"],
+                  "summary": "Needs real evidence"
+                }
+              ],
+              "overall_critique": "Stubbed evidence limits confidence"
+            }
+            """
+        else:
+            content = """
+            {
+              "research_use_note": "Research-use only",
+              "unsafe_claims": [],
+              "required_uncertainty_labels": ["stubbed evidence"],
+              "approved_for_research_discussion": true
+            }
+            """
+        return LLMCompletion(content=content, model=model, input_tokens=10, output_tokens=20)
+
+
+class FailingLLMProvider:
+    async def complete(
+        self,
+        *,
+        model: str,
+        messages: list[LLMMessage],
+        response_format: str | None = None,
+        temperature: float = 0.2,
+    ) -> LLMCompletion:
+        raise LLMProviderError("provider failed")
+
+
+def fake_llm_registry(provider=None) -> LLMRegistry:
+    return LLMRegistry(
+        provider=provider or FakeLLMProvider(),
+        models=ModelRegistry(
+            main="fake-main",
+            router_planner="fake-router",
+            critic="fake-critic",
+            safety="fake-safety",
+        ),
+    )
 
 
 @pytest.fixture
@@ -63,6 +159,8 @@ async def client(sessionmaker_fixture: async_sessionmaker) -> AsyncIterator[Asyn
             yield session
 
     app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry()
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
     async with AsyncClient(
         transport=ASGITransport(app=app),
@@ -212,12 +310,23 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
     assert [step["agent_name"] for step in agent_run["steps"]] == [
         "router",
         "planner",
-        "hypothesis",
+        "stub_evidence",
+        "synthesis",
         "critic",
         "safety",
         "final_response",
     ]
     assert agent_run["steps"][2]["tool_calls"][0]["is_stubbed"] is True
+    assert agent_run["steps"][2]["tool_calls"][0]["output_json"]["source"] == "stub"
+    assert agent_run["steps"][2]["tool_calls"][0]["output_json"]["evidence_status"] == "stubbed_example_evidence"
+    assert "Not real PubMed" in agent_run["steps"][2]["tool_calls"][0]["output_json"]["warning"]
+    assert agent_run["steps"][0]["prompt_name"] == "router"
+    assert agent_run["steps"][0]["prompt_version"] == "v1"
+    assert agent_run["steps"][1]["prompt_name"] == "planner"
+    assert agent_run["steps"][3]["prompt_name"] == "discovery_synthesis"
+    assert agent_run["steps"][4]["prompt_name"] == "critic"
+    assert agent_run["steps"][5]["prompt_name"] == "safety"
+    assert agent_run["steps"][3]["output_json"]["evidence_status"] == "stubbed_example_evidence"
 
     async with sessionmaker_fixture() as session:
         steps = (
@@ -227,7 +336,7 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
                 .order_by(AgentStep.ordinal.asc())
             )
         ).scalars()
-        assert [step.ordinal for step in steps] == [1, 2, 3, 4, 5, 6]
+        assert [step.ordinal for step in steps] == [1, 2, 3, 4, 5, 6, 7]
 
         tool_call = (
             await session.execute(
@@ -244,8 +353,9 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
                 )
             )
         ).scalar_one()
-        assert "Stubbed Infrastructure Run" in final_message.content_md
-        assert "not a real research conclusion" in final_message.content_md
+        assert "Discovery Lab Result" in final_message.content_md
+        assert "Evidence is stubbed/example evidence. No real literature search was performed." in final_message.content_md
+        assert "PMID: 123456" not in final_message.content_md
 
         linked_messages = (
             await session.execute(
@@ -258,6 +368,58 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
             MessageRole.USER,
             MessageRole.ASSISTANT,
         ]
+
+
+@pytest.mark.asyncio
+async def test_failed_provider_call_sets_run_failed(
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    settings = Settings(app_env="test", jwt_secret_key="test-secret-key-that-is-long-enough")
+    app = create_app(settings)
+
+    async def override_get_db_session() -> AsyncIterator:
+        async with sessionmaker_fixture() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        admin = await register_user(client, email="admin@example.com")
+        workspace = await create_workspace(client, admin, name="Failing Run")
+        response = await client.post(
+            f"/api/workspaces/{workspace['id']}/agent-runs",
+            headers=auth_headers(admin),
+            json={
+                "mode": "discovery_lab",
+                "creativity_level": "balanced",
+                "prompt": "fail please",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["agent_run"]["status"] == "failed"
+        assert response.json()["agent_run"]["finished_at"] is not None
+        assert response.json()["agent_run"]["error"] == "provider failed"
+
+        failed_run_id = response.json()["agent_run"]["id"]
+        messages_response = await client.get(
+            f"/api/workspaces/{workspace['id']}/messages",
+            headers=auth_headers(admin),
+        )
+        assistant_messages = [
+            message
+            for message in messages_response.json()["messages"]
+            if message["agent_run_id"] == failed_run_id and message["role"] == "assistant"
+        ]
+        assert assistant_messages == []
+
+        stream_response = await client.get(
+            f"/api/agent-runs/{failed_run_id}/stream",
+            headers=auth_headers(admin),
+        )
+        assert "run.failed" in stream_response.text
 
 
 @pytest.mark.asyncio

@@ -36,7 +36,11 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model_main: str = "gpt-5.5"
     openai_model_router: str = "gpt-5.5"
+    openai_model_critic: str = "gpt-5.5"
+    openai_model_safety: str = "gpt-5.5"
     openai_model_vision: str = "gpt-5.5"
+    openai_base_url: str = "https://api.openai.com/v1"
+    prompt_registry_path: str = "/docs/prompts"
 
     storage_backend: str = "local"
     local_storage_root: str = "/app/storage"
