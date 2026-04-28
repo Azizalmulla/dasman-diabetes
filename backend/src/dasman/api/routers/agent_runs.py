@@ -15,11 +15,13 @@ from dasman.agents.orchestrator import (
     DatasetExplorerOrchestrator,
     DiscoveryLabOrchestrator,
     ExperimentDesignerOrchestrator,
+    LiteratureIntelligenceOrchestrator,
     NoveltyRadarOrchestrator,
     ReportBuilderOrchestrator,
     render_dataset_markdown,
     render_discovery_markdown,
     render_experiment_markdown,
+    render_literature_markdown,
     render_novelty_markdown,
     render_report_markdown,
 )
@@ -180,6 +182,7 @@ async def create_agent_run(
     supported_modes = {
         AgentRunMode.DISCOVERY_LAB,
         AgentRunMode.NOVELTY_RADAR,
+        AgentRunMode.LITERATURE_INTELLIGENCE,
         AgentRunMode.EXPERIMENT_DESIGNER,
         AgentRunMode.REPORT_BUILDER,
         AgentRunMode.DATASET_EXPLORER,
@@ -188,8 +191,8 @@ async def create_agent_run(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "Only Discovery Lab, Novelty Radar, Experiment Designer, "
-                "Report Builder, and Dataset Explorer runs are supported"
+                "Only Discovery Lab, Literature Intelligence, Novelty Radar, "
+                "Experiment Designer, Report Builder, and Dataset Explorer runs are supported"
             ),
         )
     workflow = _workflow_for_mode(payload.mode)
@@ -290,6 +293,8 @@ async def create_agent_run(
         if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER
         else NoveltyRadarOrchestrator(context)
         if payload.mode == AgentRunMode.NOVELTY_RADAR
+        else LiteratureIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE
         else DiscoveryLabOrchestrator(context)
     )
     saved_report: Report | None = None
@@ -340,6 +345,13 @@ async def create_agent_run(
                 strictness_level=payload.creativity_level.value,
             )
             content_md = render_novelty_markdown(final_output)
+        elif payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                focus_area=_literature_focus_for_payload(payload),
+            )
+            content_md = render_literature_markdown(final_output)
         else:
             final_output = await orchestrator.run(
                 agent_run,
@@ -427,6 +439,8 @@ async def create_agent_run(
 
 
 def _workflow_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+        return "literature_intelligence"
     if mode == AgentRunMode.NOVELTY_RADAR:
         return "novelty_radar"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
@@ -439,6 +453,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
 
 
 def _model_profile_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+        return "literature_intelligence_phase_3c"
     if mode == AgentRunMode.NOVELTY_RADAR:
         return "novelty_radar_phase_2d"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
@@ -451,6 +467,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
 
 
 def _notice_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+        return "Phase 3C Literature Intelligence source-linked evidence brief."
     if mode == AgentRunMode.NOVELTY_RADAR:
         return "Phase 2D Novelty Radar evidence-linked novelty assessment."
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
@@ -463,6 +481,8 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
 
 
 def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+        return "literature"
     if mode == AgentRunMode.NOVELTY_RADAR:
         return "novelty"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
@@ -482,6 +502,8 @@ def _design_preference_for_payload(payload: AgentRunCreateRequest) -> str:
 
 
 def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
+    if payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+        return {"focus_area": _literature_focus_for_payload(payload)}
     if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return {"study_preference": _design_preference_for_payload(payload)}
     if payload.mode == AgentRunMode.REPORT_BUILDER:
@@ -493,6 +515,20 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
         dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
         return {"dataset_id": str(dataset_id or "")}
     return {}
+
+
+def _literature_focus_for_payload(payload: AgentRunCreateRequest) -> str:
+    focus_area = payload.options.get("focus_area") if isinstance(payload.options, dict) else None
+    allowed = {
+        "broad_overview",
+        "recent_evidence",
+        "contradictions",
+        "research_gaps",
+        "clinical_trials_landscape",
+        "gcc_kuwait_relevance",
+    }
+    focus_area = str(focus_area or "broad_overview")
+    return focus_area if focus_area in allowed else "broad_overview"
 
 
 def _report_type_for_payload(payload: AgentRunCreateRequest) -> str:

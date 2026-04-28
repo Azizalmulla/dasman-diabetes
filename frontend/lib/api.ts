@@ -231,6 +231,49 @@ export type NoveltyFinalOutput = {
   tool_warnings: string[];
 };
 
+export type LiteratureLinkedItem = {
+  theme?: string;
+  summary?: string;
+  why_it_matters?: string;
+  point?: string;
+  issue?: string;
+  competing_views?: string;
+  gap?: string;
+  source_ids: string[];
+};
+
+export type LiteratureFinalOutput = {
+  question_interpretation: string;
+  focus_area: string;
+  search_strategy: {
+    key_concepts: string[];
+    query_variants: string[];
+    sources_searched: string[];
+  };
+  evidence_status: string;
+  key_themes: LiteratureLinkedItem[];
+  important_papers_or_trials: LiteratureLinkedItem[];
+  agreements_in_literature: LiteratureLinkedItem[];
+  contradictions_or_uncertainties: LiteratureLinkedItem[];
+  research_gaps: LiteratureLinkedItem[];
+  gcc_kuwait_relevance: {
+    status: "relevant" | "underrepresented" | "unclear";
+    explanation: string;
+    source_ids: string[];
+  };
+  clinical_trials_landscape: {
+    summary: string;
+    trial_source_ids: string[];
+  };
+  suggested_follow_up_questions: string[];
+  recommended_next_steps: string[];
+  sources_used: EvidenceSource[];
+  critic_review: Record<string, string | string[]>;
+  safety_review: Record<string, unknown>;
+  tool_warnings: string[];
+  overall_limitations: string[];
+};
+
 export type StudyVariable = {
   variable: string;
   type: string;

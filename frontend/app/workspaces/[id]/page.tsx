@@ -13,7 +13,13 @@ const moduleCards = [
     description: "Creative hypothesis generation with source-linked external evidence.",
     cta: "Open Discovery Lab",
   },
-  { name: "Literature Intelligence", href: "#", enabled: false, description: "", cta: "" },
+  {
+    name: "Literature Intelligence",
+    href: "literature",
+    enabled: true,
+    description: "Search, organize, and critique diabetes literature with source-linked evidence.",
+    cta: "Open Literature Intelligence",
+  },
   {
     name: "Novelty Radar",
     href: "novelty",

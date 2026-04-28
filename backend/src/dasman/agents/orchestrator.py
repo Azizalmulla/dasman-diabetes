@@ -57,6 +57,15 @@ SIMILARITY_TYPES = {"population", "exposure", "outcome", "method", "geography", 
 GCC_GAP_STATUSES = {"present", "absent", "unclear"}
 TRIAL_OVERLAP_STATUSES = {"none_found", "partial_overlap", "strong_overlap"}
 NOVELTY_RECOMMENDATIONS = {"pursue_as_is", "refine_before_pursuing", "likely_not_novel"}
+LITERATURE_FOCUS_AREAS = {
+    "broad_overview",
+    "recent_evidence",
+    "contradictions",
+    "research_gaps",
+    "clinical_trials_landscape",
+    "gcc_kuwait_relevance",
+}
+LITERATURE_GCC_STATUSES = {"relevant", "underrepresented", "unclear"}
 STUDY_DESIGN_TYPES = {
     "observational",
     "retrospective cohort",
@@ -449,6 +458,95 @@ class NoveltyRadarOrchestrator(DiscoveryLabOrchestrator):
                 user_payload=synthesis_output,
             )
             final_output = _apply_novelty_critic(
+                synthesis_output,
+                critic_output,
+                evidence_items=evidence_items,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=5,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=evidence_items,
+            )
+            final_output["evidence_status"] = evidence_output["evidence_status"]
+            final_output["sources_used"] = evidence_output["sources"]
+            final_output["tool_warnings"] = evidence_output["tool_warnings"]
+            final_output.setdefault("overall_limitations", []).append(
+                _evidence_limitation_for_status(evidence_output["evidence_status"])
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=6)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+
+class LiteratureIntelligenceOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        prompt: str,
+        focus_area: str,
+    ) -> dict[str, Any]:
+        try:
+            planner_output = await self._run_llm_step(
+                agent_run,
+                ordinal=1,
+                agent_name="literature_planner",
+                prompt_name="literature_planner",
+                model=self.context.llm.models.router_planner,
+                user_payload={"research_question": prompt, "focus_area": focus_area},
+            )
+            evidence_output = await self._run_evidence_step(
+                agent_run,
+                ordinal=2,
+                prompt=prompt,
+                planner_output=planner_output,
+            )
+            evidence_items = _evidence_items_from_output(evidence_output)
+            synthesis_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="literature_synthesis",
+                prompt_name="literature_synthesis",
+                model=self.context.llm.models.main,
+                user_payload={
+                    "research_question": prompt,
+                    "focus_area": focus_area,
+                    "planner_output": planner_output,
+                    "external_evidence": evidence_output,
+                    "allowed_sources": evidence_output["sources"],
+                    "required_evidence_status": evidence_output["evidence_status"],
+                },
+            )
+            synthesis_output = _normalize_literature_output(
+                synthesis_output,
+                question=prompt,
+                planner_output=planner_output,
+                focus_area=focus_area,
+                evidence_status=evidence_output["evidence_status"],
+                evidence_items=evidence_items,
+            )
+            critic_output = await self._run_llm_step(
+                agent_run,
+                ordinal=4,
+                agent_name="literature_critic",
+                prompt_name="literature_critic",
+                model=self.context.llm.models.critic,
+                user_payload=synthesis_output,
+            )
+            final_output = _apply_literature_critic(
                 synthesis_output,
                 critic_output,
                 evidence_items=evidence_items,
@@ -1391,6 +1489,190 @@ def _apply_novelty_critic(
     return synthesis
 
 
+def _normalize_literature_output(
+    output: dict[str, Any],
+    *,
+    question: str,
+    planner_output: dict[str, Any],
+    focus_area: str,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    output["question_interpretation"] = str(
+        output.get("question_interpretation")
+        or planner_output.get("question_interpretation")
+        or question
+    ).strip()
+    output["focus_area"] = _allowed_value(
+        focus_area,
+        allowed=LITERATURE_FOCUS_AREAS,
+        fallback="broad_overview",
+    )
+    output["search_strategy"] = _normalize_literature_search_strategy(
+        output.get("search_strategy") or planner_output
+    )
+    output["evidence_status"] = evidence_status
+    output.pop("sources_used", None)
+    output["key_themes"] = _normalize_source_linked_items(
+        output.get("key_themes"),
+        evidence_items=evidence_items,
+        text_fields=("theme", "summary"),
+        require_sources=True,
+    )
+    output["important_papers_or_trials"] = _normalize_source_linked_items(
+        output.get("important_papers_or_trials"),
+        evidence_items=evidence_items,
+        text_fields=("summary", "why_it_matters"),
+        require_sources=True,
+    )
+    output["agreements_in_literature"] = _normalize_source_linked_items(
+        output.get("agreements_in_literature"),
+        evidence_items=evidence_items,
+        text_fields=("point",),
+        require_sources=True,
+    )
+    output["contradictions_or_uncertainties"] = _normalize_source_linked_items(
+        output.get("contradictions_or_uncertainties"),
+        evidence_items=evidence_items,
+        text_fields=("issue", "competing_views"),
+        require_sources=True,
+    )
+    output["research_gaps"] = _normalize_source_linked_items(
+        output.get("research_gaps"),
+        evidence_items=evidence_items,
+        text_fields=("gap", "why_it_matters"),
+        require_sources=True,
+    )
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        output["research_gaps"] = []
+    output["gcc_kuwait_relevance"] = _normalize_literature_gcc_relevance(
+        output.get("gcc_kuwait_relevance"),
+        evidence_items=evidence_items,
+    )
+    output["clinical_trials_landscape"] = _normalize_literature_trials_landscape(
+        output.get("clinical_trials_landscape"),
+        evidence_items=evidence_items,
+    )
+    output["suggested_follow_up_questions"] = _string_list(
+        output.get("suggested_follow_up_questions")
+    ) or ["Refine the search terms and rerun with broader/specialized query variants."]
+    output["recommended_next_steps"] = _string_list(output.get("recommended_next_steps")) or [
+        "Review source-linked themes and gaps with a domain expert.",
+        "Run targeted follow-up searches for missing populations, methods, and outcomes.",
+        "Use validated sources before writing proposals, protocols, or manuscripts.",
+    ]
+    output.setdefault("overall_limitations", [])
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        output["overall_limitations"].extend(
+            [
+                (
+                    "No useful external evidence was returned from the current search; the brief "
+                    "must not invent papers, trials, citations, or source-backed conclusions."
+                ),
+                "Search terms should be revised before treating this as a literature assessment.",
+            ]
+        )
+    return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
+
+
+def _normalize_literature_search_strategy(value: Any) -> dict[str, Any]:
+    strategy = value if isinstance(value, dict) else {}
+    return {
+        "key_concepts": _string_list(strategy.get("key_concepts")),
+        "query_variants": _string_list(
+            strategy.get("query_variants") or strategy.get("evidence_queries")
+        ),
+        "sources_searched": _string_list(strategy.get("sources_searched"))
+        or ["PubMed", "Semantic Scholar", "ClinicalTrials.gov"],
+    }
+
+
+def _normalize_source_linked_items(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+    text_fields: tuple[str, ...],
+    require_sources: bool,
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
+        if require_sources and not source_ids:
+            continue
+        normalized_item = {
+            field: str(item.get(field) or "").strip()
+            for field in text_fields
+        }
+        if not any(normalized_item.values()):
+            continue
+        normalized_item["source_ids"] = source_ids
+        normalized.append(normalized_item)
+    return normalized
+
+
+def _normalize_literature_gcc_relevance(
+    value: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    relevance = value if isinstance(value, dict) else {}
+    source_ids = _validated_source_ids(relevance.get("source_ids"), evidence_items=evidence_items)
+    selected_status = _allowed_value(
+        relevance.get("status"),
+        allowed=LITERATURE_GCC_STATUSES,
+        fallback="unclear",
+    )
+    if not source_ids and selected_status != "unclear":
+        selected_status = "unclear"
+    explanation = str(relevance.get("explanation") or "").strip()
+    if not explanation:
+        explanation = "GCC/Kuwait relevance is unclear from the current returned evidence."
+    return {
+        "status": selected_status,
+        "explanation": explanation,
+        "source_ids": source_ids,
+    }
+
+
+def _normalize_literature_trials_landscape(
+    value: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    landscape = value if isinstance(value, dict) else {}
+    trial_source_ids = _validated_source_ids(
+        landscape.get("trial_source_ids"),
+        evidence_items=_clinical_trial_items(evidence_items),
+    )
+    summary = str(landscape.get("summary") or "").strip()
+    if not trial_source_ids:
+        summary = "None found in the current search."
+    return {"summary": summary, "trial_source_ids": trial_source_ids}
+
+
+def _apply_literature_critic(
+    synthesis: dict[str, Any],
+    critic: dict[str, Any],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    critic = _sanitize_unapproved_source_claims(critic, evidence_items=evidence_items)
+    synthesis["critic_review"] = {
+        "overall_critique": str(critic.get("overall_critique") or "").strip(),
+        "evidence_strength_issues": _string_list(critic.get("evidence_strength_issues")),
+        "missing_angles": _string_list(critic.get("missing_angles")),
+        "overclaim_risks": _string_list(critic.get("overclaim_risks")),
+        "recommended_search_revisions": _string_list(
+            critic.get("recommended_search_revisions")
+        ),
+    }
+    return synthesis
+
+
 def _normalize_experiment_output(
     output: dict[str, Any],
     *,
@@ -2029,6 +2311,85 @@ def render_novelty_markdown(output: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_literature_markdown(output: dict[str, Any]) -> str:
+    evidence_status = output.get("evidence_status", "unknown")
+    lines = [
+        "## Literature Intelligence Brief",
+        "",
+        f"**Evidence status:** {evidence_status}",
+        f"**Focus area:** {output.get('focus_area', '')}",
+        "",
+        "### Question Interpretation",
+        output.get("question_interpretation", ""),
+        "",
+        "### Search Strategy",
+        *_render_literature_search_strategy(output.get("search_strategy", {})),
+        "",
+        "### Key Themes",
+        *_render_literature_items(
+            output.get("key_themes", []),
+            primary_field="theme",
+            secondary_fields=("summary",),
+        ),
+        "",
+        "### Important Papers Or Trials",
+        *_render_literature_items(
+            output.get("important_papers_or_trials", []),
+            primary_field="summary",
+            secondary_fields=("why_it_matters",),
+        ),
+        "",
+        "### Agreements In Literature",
+        *_render_literature_items(
+            output.get("agreements_in_literature", []),
+            primary_field="point",
+            secondary_fields=(),
+        ),
+        "",
+        "### Contradictions Or Uncertainties",
+        *_render_literature_items(
+            output.get("contradictions_or_uncertainties", []),
+            primary_field="issue",
+            secondary_fields=("competing_views",),
+        ),
+        "",
+        "### Research Gaps",
+        *_render_literature_items(
+            output.get("research_gaps", []),
+            primary_field="gap",
+            secondary_fields=("why_it_matters",),
+        ),
+        "",
+        "### GCC / Kuwait Relevance",
+        *_render_gcc_gap(output.get("gcc_kuwait_relevance", {})),
+        "",
+        "### Clinical Trials Landscape",
+        *_render_literature_trials_landscape(output.get("clinical_trials_landscape", {})),
+        "",
+        "### Suggested Follow-Up Questions",
+        *[f"- {item}" for item in output.get("suggested_follow_up_questions", [])],
+        "",
+        "### Recommended Next Steps",
+        *[f"- {item}" for item in output.get("recommended_next_steps", [])],
+        "",
+        "### Critic Review",
+        *_render_literature_critic(output.get("critic_review", {})),
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+        "",
+        "### Sources Used",
+        *_render_sources(output.get("sources_used", [])),
+        "",
+        "### Tool Warnings",
+        *_render_tool_warnings(output.get("tool_warnings", []), evidence_status=evidence_status),
+        "",
+        "### Overall Limitations",
+        *[f"- {item}" for item in output.get("overall_limitations", [])],
+    ]
+    return "\n".join(lines)
+
+
 def render_experiment_markdown(output: dict[str, Any]) -> str:
     evidence_status = output.get("evidence_status", "unknown")
     lines = [
@@ -2458,6 +2819,64 @@ def _render_novelty_critic(critic: Any) -> list[str]:
             lines.append(f"- {label}: {', '.join(map(str, values))}")
     if critic.get("recommended_revision"):
         lines.append(f"- Recommended revision: {critic.get('recommended_revision')}")
+    return lines
+
+
+def _render_literature_search_strategy(strategy: Any) -> list[str]:
+    if not isinstance(strategy, dict) or not strategy:
+        return ["- No search strategy was produced."]
+    return [
+        f"- Key concepts: {', '.join(map(str, strategy.get('key_concepts', []))) or 'none'}",
+        f"- Query variants: {', '.join(map(str, strategy.get('query_variants', []))) or 'none'}",
+        f"- Sources searched: {', '.join(map(str, strategy.get('sources_searched', []))) or 'none'}",
+    ]
+
+
+def _render_literature_items(
+    items: Any,
+    *,
+    primary_field: str,
+    secondary_fields: tuple[str, ...],
+) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No source-linked items were identified from returned evidence."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        source_ids = ", ".join(map(str, item.get("source_ids", []))) or "none"
+        lines.append(f"- {item.get(primary_field, '')} (source_ids: {source_ids})")
+        for field in secondary_fields:
+            if item.get(field):
+                lines.append(f"  {field.replace('_', ' ').title()}: {item.get(field)}")
+    return lines or ["- No source-linked items were identified from returned evidence."]
+
+
+def _render_literature_trials_landscape(landscape: Any) -> list[str]:
+    if not isinstance(landscape, dict) or not landscape:
+        return ["- No clinical trials landscape was produced."]
+    return [
+        f"- Summary: {landscape.get('summary', '')}",
+        (
+            "- ClinicalTrials.gov source IDs: "
+            f"{', '.join(map(str, landscape.get('trial_source_ids', []))) or 'none'}"
+        ),
+    ]
+
+
+def _render_literature_critic(critic: Any) -> list[str]:
+    if not isinstance(critic, dict) or not critic:
+        return ["- No critic review was produced."]
+    lines = [f"- Overall critique: {critic.get('overall_critique', '')}"]
+    for key, label in [
+        ("evidence_strength_issues", "Evidence strength issues"),
+        ("missing_angles", "Missing angles"),
+        ("overclaim_risks", "Overclaim risks"),
+        ("recommended_search_revisions", "Recommended search revisions"),
+    ]:
+        values = critic.get(key, [])
+        if isinstance(values, list) and values:
+            lines.append(f"- {label}: {', '.join(map(str, values))}")
     return lines
 
 

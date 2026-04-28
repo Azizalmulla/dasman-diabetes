@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dasman.api.routers.agent_runs import get_llm_registry, get_prompt_registry
+from dasman.agents.orchestrator import _normalize_literature_output
 from dasman.config import Settings
 from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
@@ -18,6 +19,7 @@ from dasman.db.models.enums import DatasetStatus, FileKind, MessageRole, Workspa
 from dasman.db.models.user import Role, User, UserRole
 from dasman.db.models.workspace import WorkspaceMember
 from dasman.db.session import get_db_session
+from dasman.evidence.schema import ExternalEvidenceItem
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.provider import LLMCompletion, LLMMessage, LLMProviderError
 from dasman.llm.registry import LLMRegistry, ModelRegistry
@@ -43,6 +45,74 @@ class FakeLLMProvider:
         system_prompt = messages[0].content
         if "Router Prompt" in system_prompt:
             content = '{"workflow":"discovery_lab","research_goal":"interpreted","reason":"test"}'
+        elif "Literature Planner Prompt" in system_prompt:
+            content = """
+            {
+              "question_interpretation": "interpreted literature question",
+              "key_concepts": ["CGM variability", "diabetes complications"],
+              "query_variants": ["CGM variability diabetes complications"],
+              "evidence_queries": ["CGM variability diabetes complications"],
+              "trial_queries": ["CGM variability diabetes trial"],
+              "sources_searched": ["PubMed", "Semantic Scholar", "ClinicalTrials.gov"]
+            }
+            """
+        elif "Literature Synthesis Prompt" in system_prompt:
+            content = """
+            {
+              "question_interpretation": "interpreted literature question",
+              "search_strategy": {
+                "key_concepts": ["CGM variability", "diabetes complications"],
+                "query_variants": ["CGM variability diabetes complications"],
+                "sources_searched": ["PubMed", "Semantic Scholar", "ClinicalTrials.gov"]
+              },
+              "key_themes": [
+                {
+                  "theme": "Returned evidence should drive themes",
+                  "summary": "No valid source IDs are available in stubbed evidence.",
+                  "source_ids": ["pubmed:fake"]
+                }
+              ],
+              "important_papers_or_trials": [
+                {
+                  "summary": "Fake paper PMID: 123456",
+                  "source_ids": ["pubmed:fake"],
+                  "why_it_matters": "Should be dropped without valid source provenance."
+                }
+              ],
+              "agreements_in_literature": [],
+              "contradictions_or_uncertainties": [],
+              "research_gaps": [
+                {
+                  "gap": "Need a better source-linked search strategy.",
+                  "why_it_matters": "No useful external evidence was returned.",
+                  "source_ids": []
+                }
+              ],
+              "gcc_kuwait_relevance": {
+                "status": "underrepresented",
+                "explanation": "No source-linked GCC/Kuwait evidence was returned.",
+                "source_ids": []
+              },
+              "clinical_trials_landscape": {
+                "summary": "No source-linked ClinicalTrials.gov trial landscape was returned.",
+                "trial_source_ids": ["clinical_trials:NCT00000000"]
+              },
+              "suggested_follow_up_questions": ["Which query terms should be broadened?"],
+              "recommended_next_steps": ["Rerun with broader source-linked searches."],
+              "sources_used": [{"source_id": "pubmed:fake", "title": "Fake bibliography"}],
+              "overall_limitations": ["No evidence found from current search."]
+            }
+            """
+        elif "Literature Critic Prompt" in system_prompt:
+            content = """
+            {
+              "overall_critique": "No source-linked evidence means the brief remains uncertain.",
+              "evidence_strength_issues": ["stubbed evidence"],
+              "missing_angles": ["regional evidence"],
+              "overclaim_risks": ["invented citations"],
+              "recommended_search_revisions": ["broaden query variants"]
+            }
+            """
         elif "Novelty Planner Prompt" in system_prompt:
             content = """
             {
@@ -670,6 +740,239 @@ async def test_viewer_cannot_run_novelty_radar(
     )
 
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_literature_intelligence_requires_access_and_emits_audit_events(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    await register_user(client, email="admin@example.com")
+    owner = await register_user(client, email="owner@example.com")
+    other = await register_user(client, email="other@example.com")
+    workspace = await create_workspace(client, owner, name="Literature Access")
+
+    no_access = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(other),
+        json={
+            "mode": "literature_intelligence",
+            "creativity_level": "balanced",
+            "prompt": "What does literature say about CGM variability and retinopathy?",
+            "options": {"focus_area": "research_gaps"},
+        },
+    )
+    assert no_access.status_code == 403
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(owner),
+        json={
+            "mode": "literature_intelligence",
+            "creativity_level": "balanced",
+            "prompt": "What does literature say about CGM variability and retinopathy?",
+            "options": {"focus_area": "research_gaps"},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    agent_run = response.json()["agent_run"]
+    assert agent_run["status"] == "completed"
+    assert agent_run["mode"] == "literature_intelligence"
+    assert agent_run["model_profile"] == "literature_intelligence_phase_3c"
+    assert agent_run["input_json"]["options"] == {"focus_area": "research_gaps"}
+    assert [step["agent_name"] for step in agent_run["steps"]] == [
+        "literature_planner",
+        "stub_evidence",
+        "literature_synthesis",
+        "literature_critic",
+        "safety",
+        "final_response",
+    ]
+    final_output = agent_run["steps"][-1]["output_json"]
+    assert final_output["important_papers_or_trials"] == []
+    assert final_output["key_themes"] == []
+    assert final_output["research_gaps"] == []
+    assert final_output["sources_used"] == []
+    assert final_output["clinical_trials_landscape"]["trial_source_ids"] == []
+    assert final_output["clinical_trials_landscape"]["summary"] == "None found in the current search."
+    assert final_output["gcc_kuwait_relevance"]["status"] == "unclear"
+
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run["id"]),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Literature Intelligence Brief" in final_message.content_md
+        assert "Fake bibliography" not in final_message.content_md
+        assert "PMID: 123456" not in final_message.content_md
+        assert "No trials exist" not in final_message.content_md
+
+        audit_result = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+        )
+        action_names = list(audit_result.scalars())
+        assert "literature.run.create" in action_names
+        assert "literature.run.complete" in action_names
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_run_literature_intelligence(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    viewer = await register_user(client, email="viewer@example.com")
+    workspace = await create_workspace(client, admin, name="Literature Viewer")
+
+    async with sessionmaker_fixture() as session:
+        viewer_user = (
+            await session.execute(select(User).where(User.email == "viewer@example.com"))
+        ).scalar_one()
+        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
+        session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
+        session.add(
+            WorkspaceMember(
+                workspace_id=UUID(workspace["id"]),
+                user_id=viewer_user.id,
+                role=WorkspaceMemberRole.VIEWER,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(viewer),
+        json={
+            "mode": "literature_intelligence",
+            "creativity_level": "balanced",
+            "prompt": "Viewer should not run literature intelligence.",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_literature_source_validation_discards_gpt_sources_and_invalid_ids() -> None:
+    evidence_items = [
+        ExternalEvidenceItem(
+            source_type="pubmed",
+            source_name="PubMed",
+            title="Returned PubMed source",
+            external_id="123",
+        ),
+        ExternalEvidenceItem(
+            source_type="clinical_trials",
+            source_name="ClinicalTrials.gov",
+            title="Returned trial",
+            external_id="NCT12345678",
+        ),
+    ]
+    output = _normalize_literature_output(
+        {
+            "question_interpretation": "question",
+            "sources_used": [{"source_id": "pubmed:fake"}],
+            "key_themes": [
+                {
+                    "theme": "valid theme",
+                    "summary": "uses returned source",
+                    "source_ids": ["pubmed:123", "pubmed:fake"],
+                }
+            ],
+            "important_papers_or_trials": [
+                {
+                    "summary": "important returned source",
+                    "why_it_matters": "valid source-linked item",
+                    "source_ids": ["pubmed:123"],
+                },
+                {
+                    "summary": "unsupported fake source",
+                    "why_it_matters": "should drop",
+                    "source_ids": ["pubmed:fake"],
+                },
+            ],
+            "agreements_in_literature": [{"point": "agreement", "source_ids": ["pubmed:123"]}],
+            "contradictions_or_uncertainties": [
+                {"issue": "uncertainty", "competing_views": "views", "source_ids": ["pubmed:123"]}
+            ],
+            "research_gaps": [
+                {"gap": "gap", "why_it_matters": "matters", "source_ids": ["bad:id"]}
+            ],
+            "gcc_kuwait_relevance": {
+                "status": "underrepresented",
+                "explanation": "needs region-specific evidence",
+                "source_ids": ["pubmed:123"],
+            },
+            "clinical_trials_landscape": {
+                "summary": "trial landscape",
+                "trial_source_ids": ["clinical_trials:NCT12345678", "pubmed:123"],
+            },
+            "suggested_follow_up_questions": ["next?"],
+            "recommended_next_steps": ["review"],
+        },
+        question="question",
+        planner_output={},
+        focus_area="broad_overview",
+        evidence_status="real_external_evidence",
+        evidence_items=evidence_items,
+    )
+
+    assert "sources_used" not in output
+    assert output["key_themes"][0]["source_ids"] == ["pubmed:123"]
+    assert len(output["important_papers_or_trials"]) == 1
+    assert output["research_gaps"] == []
+    assert output["clinical_trials_landscape"]["trial_source_ids"] == [
+        "clinical_trials:NCT12345678"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_literature_intelligence_failure_emits_fail_audit_event(
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    settings = Settings(app_env="test", jwt_secret_key="test-secret-key-that-is-long-enough")
+    app = create_app(settings)
+
+    async def override_get_db_session() -> AsyncIterator:
+        async with sessionmaker_fixture() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        admin = await register_user(client, email="admin@example.com")
+        workspace = await create_workspace(client, admin, name="Failing Literature")
+        response = await client.post(
+            f"/api/workspaces/{workspace['id']}/agent-runs",
+            headers=auth_headers(admin),
+            json={
+                "mode": "literature_intelligence",
+                "creativity_level": "balanced",
+                "prompt": "fail literature please",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        agent_run = response.json()["agent_run"]
+        assert agent_run["status"] == "failed"
+
+        async with sessionmaker_fixture() as session:
+            audit_result = await session.execute(
+                select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+            )
+            action_names = list(audit_result.scalars())
+            assert "literature.run.create" in action_names
+            assert "literature.run.fail" in action_names
 
 
 @pytest.mark.asyncio
