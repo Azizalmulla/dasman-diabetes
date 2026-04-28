@@ -28,6 +28,64 @@ export type Workspace = {
   created_at: string;
 };
 
+export type Message = {
+  id: string;
+  workspace_id: string;
+  author_id: string | null;
+  role: "user" | "assistant" | "system" | "agent" | "tool";
+  content_md: string;
+  agent_run_id: string | null;
+  created_at: string;
+};
+
+export type ToolCall = {
+  id: string;
+  agent_step_id: string;
+  tool_name: string;
+  is_stubbed: boolean;
+  input_json: Record<string, unknown>;
+  output_json: Record<string, unknown> | null;
+  latency_ms: number | null;
+  estimated_cost: string | null;
+  error: string | null;
+  created_at: string;
+};
+
+export type AgentStep = {
+  id: string;
+  agent_run_id: string;
+  ordinal: number;
+  agent_name: string;
+  input_json: Record<string, unknown>;
+  output_json: Record<string, unknown> | null;
+  status: string;
+  prompt_name: string | null;
+  prompt_version: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  tool_calls: ToolCall[];
+};
+
+export type AgentRun = {
+  id: string;
+  workspace_id: string;
+  started_by: string | null;
+  mode: string;
+  creativity_level: string;
+  input_json: Record<string, unknown>;
+  status: string;
+  model_profile: string | null;
+  model_used: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost: string;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
+  steps: AgentStep[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(
@@ -69,4 +127,43 @@ export function getAccessToken() {
 
 export function getRefreshToken() {
   return window.localStorage.getItem("refresh_token");
+}
+
+export async function streamAgentRun(
+  agentRunId: string,
+  token: string,
+  onEvent: (eventName: string, data: Record<string, unknown>) => void,
+) {
+  const response = await fetch(`${API_BASE_URL}/api/agent-runs/${agentRunId}/stream`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  if (!response.ok || !response.body) {
+    throw new Error("Could not open agent-run stream");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+
+    for (const chunk of chunks) {
+      const eventLine = chunk.split("\n").find((line) => line.startsWith("event: "));
+      const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
+      if (!eventLine || !dataLine) {
+        continue;
+      }
+
+      onEvent(eventLine.replace("event: ", ""), JSON.parse(dataLine.replace("data: ", "")));
+    }
+  }
 }
