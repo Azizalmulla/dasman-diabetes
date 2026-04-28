@@ -310,6 +310,61 @@ export type ReportFinalOutput = {
   overall_limitations: string[];
 };
 
+export type DatasetFile = {
+  id: string;
+  filename: string | null;
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+};
+
+export type DatasetRecord = {
+  id: string;
+  workspace_id: string;
+  file_id: string;
+  status: string;
+  schema_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  file: DatasetFile | null;
+};
+
+export type DatasetProfile = {
+  status?: string;
+  row_count?: number;
+  column_count?: number;
+  column_names?: string[];
+  duplicate_row_count?: number;
+  warnings?: string[];
+  columns?: Array<{
+    name: string;
+    inferred_type: string;
+    missing_count: number;
+    missing_percent: number;
+    unique_count: number;
+    numeric_stats?: Record<string, number | null>;
+    top_values?: Array<{ value: string; count: number }>;
+    outlier_flags?: Record<string, number | string | null>;
+  }>;
+};
+
+export type DatasetFinalOutput = {
+  dataset_overview: string;
+  data_quality_summary: string;
+  important_columns: string[];
+  missingness_concerns: string[];
+  outlier_concerns: string[];
+  possible_research_questions: string[];
+  suggested_analyses: string[];
+  variables_to_clean_or_transform: string[];
+  limitations: string[];
+  next_steps: string[];
+  critic_review: Record<string, string | string[]>;
+  safety_review: Record<string, unknown>;
+  profile_summary: Record<string, unknown>;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(

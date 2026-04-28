@@ -12,10 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dasman.api.deps import get_current_user
 from dasman.agents.orchestrator import (
     AgentContext,
+    DatasetExplorerOrchestrator,
     DiscoveryLabOrchestrator,
     ExperimentDesignerOrchestrator,
     NoveltyRadarOrchestrator,
     ReportBuilderOrchestrator,
+    render_dataset_markdown,
     render_discovery_markdown,
     render_experiment_markdown,
     render_novelty_markdown,
@@ -25,8 +27,16 @@ from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
-from dasman.db.models.content import Message, Report
-from dasman.db.models.enums import AgentRunMode, MessageRole, ReportKind, ReportStatus, RunStatus
+from dasman.datasets.profiler import dataset_profile_for_llm
+from dasman.db.models.content import Dataset, File, Message, Report
+from dasman.db.models.enums import (
+    AgentRunMode,
+    DatasetStatus,
+    MessageRole,
+    ReportKind,
+    ReportStatus,
+    RunStatus,
+)
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
@@ -172,13 +182,14 @@ async def create_agent_run(
         AgentRunMode.NOVELTY_RADAR,
         AgentRunMode.EXPERIMENT_DESIGNER,
         AgentRunMode.REPORT_BUILDER,
+        AgentRunMode.DATASET_EXPLORER,
     }
     if payload.mode not in supported_modes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "Only Discovery Lab, Novelty Radar, Experiment Designer, "
-                "and Report Builder runs are supported"
+                "Report Builder, and Dataset Explorer runs are supported"
             ),
         )
     workflow = _workflow_for_mode(payload.mode)
@@ -271,7 +282,9 @@ async def create_agent_run(
         evidence_toolset=evidence_toolset,
     )
     orchestrator = (
-        ReportBuilderOrchestrator(context)
+        DatasetExplorerOrchestrator(context)
+        if payload.mode == AgentRunMode.DATASET_EXPLORER
+        else ReportBuilderOrchestrator(context)
         if payload.mode == AgentRunMode.REPORT_BUILDER
         else ExperimentDesignerOrchestrator(context)
         if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER
@@ -281,7 +294,18 @@ async def create_agent_run(
     )
     saved_report: Report | None = None
     try:
-        if payload.mode == AgentRunMode.REPORT_BUILDER:
+        if payload.mode == AgentRunMode.DATASET_EXPLORER:
+            dataset_profile = await _dataset_profile_for_payload(
+                db,
+                workspace_id=workspace_id,
+                payload=payload,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                dataset_profile=dataset_profile,
+            )
+            content_md = render_dataset_markdown(final_output)
+        elif payload.mode == AgentRunMode.REPORT_BUILDER:
             source_content = await _report_source_content_for_payload(
                 db,
                 workspace_id=workspace_id,
@@ -409,6 +433,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
         return "experiment_designer"
     if mode == AgentRunMode.REPORT_BUILDER:
         return "report_builder"
+    if mode == AgentRunMode.DATASET_EXPLORER:
+        return "dataset_explorer"
     return "discovery_lab"
 
 
@@ -419,6 +445,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
         return "experiment_designer_phase_2e"
     if mode == AgentRunMode.REPORT_BUILDER:
         return "report_builder_phase_2f"
+    if mode == AgentRunMode.DATASET_EXPLORER:
+        return "dataset_explorer_phase_3a"
     return "discovery_lab_phase_2c"
 
 
@@ -429,6 +457,8 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
         return "Phase 2E Experiment Designer evidence-linked study design."
     if mode == AgentRunMode.REPORT_BUILDER:
         return "Phase 2F Report Builder research draft generation."
+    if mode == AgentRunMode.DATASET_EXPLORER:
+        return "Phase 3A Dataset Explorer profile-only interpretation."
     return "Phase 2C creative Discovery Lab intelligence foundation."
 
 
@@ -439,6 +469,8 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
         return "experiment"
     if mode == AgentRunMode.REPORT_BUILDER:
         return "report"
+    if mode == AgentRunMode.DATASET_EXPLORER:
+        return "dataset_explorer"
     return "discovery_lab"
 
 
@@ -457,6 +489,9 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
             "report_type": _report_type_for_payload(payload),
             "use_workspace_outputs": str(_use_workspace_outputs(payload)).lower(),
         }
+    if payload.mode == AgentRunMode.DATASET_EXPLORER:
+        dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
+        return {"dataset_id": str(dataset_id or "")}
     return {}
 
 
@@ -520,6 +555,46 @@ async def _report_source_content_for_payload(
     if not workspace_outputs:
         return prompt
     return f"{prompt}\n\nWorkspace outputs to synthesize:\n\n{workspace_outputs}"[:20000]
+
+
+async def _dataset_profile_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+) -> dict:
+    dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
+    if not dataset_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dataset Explorer requires options.dataset_id",
+        )
+    try:
+        dataset_uuid = UUID(str(dataset_id))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid dataset_id",
+        ) from exc
+
+    result = await db.execute(
+        select(Dataset, File).join(File, Dataset.file_id == File.id).where(Dataset.id == dataset_uuid)
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+    dataset, file_record = row
+    if file_record.workspace_id != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+    if dataset.status != DatasetStatus.PROFILED or not dataset.profile_json:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dataset must be profiled before running Dataset Explorer",
+        )
+    profile = dataset_profile_for_llm(dataset.profile_json)
+    profile["dataset_id"] = str(dataset.id)
+    profile["file_id"] = str(file_record.id)
+    return profile
 
 
 @router.get("/agent-runs/{agent_run_id}", response_model=AgentRunResponse)

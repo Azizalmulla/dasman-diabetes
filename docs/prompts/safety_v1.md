@@ -1,7 +1,7 @@
 # Safety Prompt v1
 
-Review the Discovery Lab, Novelty Radar, Experiment Designer, or Report Builder output for
-research-use safety.
+Review the Discovery Lab, Novelty Radar, Experiment Designer, Report Builder, or Dataset Explorer
+output for research-use safety.
 
 Keep the output creative and research-focused. Do not make it sound like a diagnostic hospital
 system.
@@ -46,3 +46,7 @@ review.
 For Report Builder, keep the document as a professional research draft. Prevent clinical overclaims,
 unsupported novelty claims, invented references, or wording that implies institutional approval,
 ethics approval, validation, or completed study findings unless source-linked evidence supports it.
+
+For Dataset Explorer, prevent patient-specific conclusions, treatment recommendations, causal claims,
+or claims of true statistical relationships from profiling alone. Remind the user that raw datasets
+may contain patient data and outputs are research support only.

@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.config import Settings
+from dasman.datasets.profiler import dataset_profile_for_llm
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
 from dasman.db.models.enums import RunStatus, StepStatus
 from dasman.db.models.user import User
@@ -76,6 +77,10 @@ REPORT_TYPES = {
     "conference_abstract",
     "internal_research_memo",
 }
+DATASET_PROFILE_LIMITATION = (
+    "Dataset profiling summarizes structure and quality only; it is not proof of statistical "
+    "relationships, causality, clinical validity, or patient-specific conclusions."
+)
 
 
 @dataclass
@@ -694,6 +699,95 @@ class ReportBuilderOrchestrator(DiscoveryLabOrchestrator):
         )
         await self.context.db.flush()
         return output
+
+
+class DatasetExplorerOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        dataset_profile: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            profile_for_llm = dataset_profile_for_llm(dataset_profile)
+            await self._record_dataset_profile_step(
+                agent_run,
+                ordinal=1,
+                profile_for_llm=profile_for_llm,
+            )
+            synthesis_output = await self._run_llm_step(
+                agent_run,
+                ordinal=2,
+                agent_name="dataset_synthesis",
+                prompt_name="dataset_synthesis",
+                model=self.context.llm.models.main,
+                user_payload={
+                    "dataset_profile": profile_for_llm,
+                    "raw_rows_included": False,
+                    "required_limits": [
+                        "profile-only interpretation",
+                        "no causal claims",
+                        "no patient-specific conclusions",
+                        "no statistical relationship claims unless analysis was run",
+                    ],
+                },
+            )
+            synthesis_output = _normalize_dataset_output(
+                synthesis_output,
+                dataset_profile=profile_for_llm,
+            )
+            critic_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="dataset_critic",
+                prompt_name="dataset_critic",
+                model=self.context.llm.models.critic,
+                user_payload=synthesis_output,
+            )
+            final_output = _apply_dataset_critic(synthesis_output, critic_output)
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=4,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=[],
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=5)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    async def _record_dataset_profile_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        ordinal: int,
+        profile_for_llm: dict[str, Any],
+    ) -> None:
+        now = datetime.now(UTC)
+        self.context.db.add(
+            AgentStep(
+                agent_run_id=agent_run.id,
+                ordinal=ordinal,
+                agent_name="dataset_profile",
+                input_json={"profile_only": True, "raw_rows_included": False},
+                output_json=profile_for_llm,
+                status=StepStatus.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        await self.context.db.flush()
 
 
 def _loads_json_object(content: str) -> dict[str, Any]:
@@ -1573,6 +1667,52 @@ def _apply_report_critic(
     return synthesis
 
 
+def _normalize_dataset_output(
+    output: dict[str, Any],
+    *,
+    dataset_profile: dict[str, Any],
+) -> dict[str, Any]:
+    output["dataset_overview"] = str(output.get("dataset_overview") or "").strip() or (
+        f"Profiled dataset with {dataset_profile.get('row_count')} rows and "
+        f"{dataset_profile.get('column_count')} columns."
+    )
+    output["data_quality_summary"] = str(output.get("data_quality_summary") or "").strip()
+    output["important_columns"] = _string_list(output.get("important_columns"))
+    output["missingness_concerns"] = _string_list(output.get("missingness_concerns"))
+    output["outlier_concerns"] = _string_list(output.get("outlier_concerns"))
+    output["possible_research_questions"] = _string_list(output.get("possible_research_questions"))
+    output["suggested_analyses"] = _string_list(output.get("suggested_analyses"))
+    output["variables_to_clean_or_transform"] = _string_list(
+        output.get("variables_to_clean_or_transform")
+    )
+    output["limitations"] = _string_list(output.get("limitations"))
+    output["limitations"].append(DATASET_PROFILE_LIMITATION)
+    output["next_steps"] = _string_list(output.get("next_steps")) or [
+        "Confirm the data dictionary and permitted research use.",
+        "Clean missing values, coding inconsistencies, and outlier handling decisions.",
+        "Run prespecified descriptive/statistical analyses before making relationship claims.",
+    ]
+    output["profile_summary"] = {
+        "row_count": dataset_profile.get("row_count"),
+        "column_count": dataset_profile.get("column_count"),
+        "duplicate_row_count": dataset_profile.get("duplicate_row_count"),
+        "raw_rows_included": False,
+    }
+    return _sanitize_unapproved_source_claims(output, evidence_items=[])
+
+
+def _apply_dataset_critic(synthesis: dict[str, Any], critic: dict[str, Any]) -> dict[str, Any]:
+    critic = _sanitize_unapproved_source_claims(critic, evidence_items=[])
+    synthesis["critic_review"] = {
+        "overall_critique": str(critic.get("overall_critique") or "").strip(),
+        "data_quality_risks": _string_list(critic.get("data_quality_risks")),
+        "overclaim_risks": _string_list(critic.get("overclaim_risks")),
+        "missing_metadata": _string_list(critic.get("missing_metadata")),
+        "recommended_revisions": _string_list(critic.get("recommended_revisions")),
+    }
+    return synthesis
+
+
 def _evidence_query(prompt: str, planner_output: dict[str, Any]) -> str:
     queries = []
     for key in ("evidence_queries", "trial_queries", "stub_evidence_queries"):
@@ -2022,6 +2162,52 @@ def render_report_markdown(output: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_dataset_markdown(output: dict[str, Any]) -> str:
+    lines = [
+        "## Dataset Explorer Result",
+        "",
+        "**Phase 3A scope:** profiling and suggested analysis only. This is not causal proof, "
+        "clinical validation, or patient-specific interpretation.",
+        "",
+        "### Dataset Overview",
+        output.get("dataset_overview", ""),
+        "",
+        "### Data Quality Summary",
+        output.get("data_quality_summary", ""),
+        "",
+        "### Important Columns",
+        *[f"- {item}" for item in output.get("important_columns", [])],
+        "",
+        "### Missingness Concerns",
+        *[f"- {item}" for item in output.get("missingness_concerns", [])],
+        "",
+        "### Outlier Concerns",
+        *[f"- {item}" for item in output.get("outlier_concerns", [])],
+        "",
+        "### Possible Research Questions",
+        *[f"- {item}" for item in output.get("possible_research_questions", [])],
+        "",
+        "### Suggested Analyses",
+        *[f"- {item}" for item in output.get("suggested_analyses", [])],
+        "",
+        "### Variables To Clean Or Transform",
+        *[f"- {item}" for item in output.get("variables_to_clean_or_transform", [])],
+        "",
+        "### Limitations",
+        *[f"- {item}" for item in output.get("limitations", [])],
+        "",
+        "### Next Steps",
+        *[f"- {item}" for item in output.get("next_steps", [])],
+        "",
+        "### Critic Review",
+        *_render_dataset_critic(output.get("critic_review", {})),
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+    ]
+    return "\n".join(lines)
+
+
 def _render_list(label: str, items: Any) -> list[str]:
     if not isinstance(items, list) or not items:
         return [f"- {label}: none specified"]
@@ -2120,6 +2306,22 @@ def _render_report_critic(critic: Any) -> list[str]:
         ("scientific_strength_issues", "Scientific strength issues"),
         ("missing_sections", "Missing sections"),
         ("overclaim_risks", "Overclaim risks"),
+        ("recommended_revisions", "Recommended revisions"),
+    ]:
+        values = critic.get(key, [])
+        if isinstance(values, list) and values:
+            lines.append(f"- {label}: {', '.join(map(str, values))}")
+    return lines
+
+
+def _render_dataset_critic(critic: Any) -> list[str]:
+    if not isinstance(critic, dict) or not critic:
+        return ["- No critic review was produced."]
+    lines = [f"- Overall critique: {critic.get('overall_critique', '')}"]
+    for key, label in [
+        ("data_quality_risks", "Data quality risks"),
+        ("overclaim_risks", "Overclaim risks"),
+        ("missing_metadata", "Missing metadata"),
         ("recommended_revisions", "Recommended revisions"),
     ]:
         values = critic.get(key, [])

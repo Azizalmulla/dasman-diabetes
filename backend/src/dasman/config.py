@@ -55,6 +55,7 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     local_storage_root: str = "/app/storage"
+    dataset_max_upload_bytes: int = 25 * 1024 * 1024
 
     def validate_runtime_security(self) -> None:
         if self.app_env.lower() not in {"prod", "production"}:

@@ -13,8 +13,8 @@ from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
 from dasman.db.models.audit import AuditLog
 from dasman.db.models.agent import AgentStep, ToolCall
-from dasman.db.models.content import Message, Report
-from dasman.db.models.enums import MessageRole, WorkspaceMemberRole
+from dasman.db.models.content import Dataset, File, Message, Report
+from dasman.db.models.enums import DatasetStatus, FileKind, MessageRole, WorkspaceMemberRole
 from dasman.db.models.user import Role, User, UserRole
 from dasman.db.models.workspace import WorkspaceMember
 from dasman.db.session import get_db_session
@@ -211,6 +211,36 @@ class FakeLLMProvider:
               "missing_sections": [],
               "overclaim_risks": ["novelty may be overstated"],
               "recommended_revisions": ["verify sources"]
+            }
+            """
+        elif "Dataset Explorer Synthesis Prompt" in system_prompt:
+            user_payload = messages[1].content
+            assert "raw_patient_row" not in user_payload
+            assert "top_values" not in user_payload
+            assert '"raw_rows_included": false' in user_payload
+            assert '"categorical_values_included": false' in user_payload
+            content = """
+            {
+              "dataset_overview": "Profile-only dataset overview.",
+              "data_quality_summary": "Missingness and outliers require review.",
+              "important_columns": ["age", "hba1c"],
+              "missingness_concerns": ["hba1c has missing values"],
+              "outlier_concerns": ["age should be checked for outliers"],
+              "possible_research_questions": ["Is HbA1c missingness patterned by age?"],
+              "suggested_analyses": ["descriptive missingness analysis"],
+              "variables_to_clean_or_transform": ["hba1c"],
+              "limitations": ["Profiling is not proof of relationships."],
+              "next_steps": ["confirm data dictionary"]
+            }
+            """
+        elif "Dataset Explorer Critic Prompt" in system_prompt:
+            content = """
+            {
+              "overall_critique": "Good profile summary but avoid relationship claims.",
+              "data_quality_risks": ["missingness"],
+              "overclaim_risks": ["profiling cannot prove associations"],
+              "missing_metadata": ["data dictionary"],
+              "recommended_revisions": ["add no-causal-claims warning"]
             }
             """
         elif "Planner Prompt" in system_prompt:
@@ -995,6 +1025,121 @@ async def test_report_builder_failure_emits_fail_audit_event(
             assert "report.run.fail" in action_names
             report_result = await session.execute(select(Report))
             assert list(report_result.scalars()) == []
+
+
+@pytest.mark.asyncio
+async def test_dataset_explorer_uses_profile_only_and_emits_audit_events(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    workspace = await create_workspace(client, admin, name="Dataset Explorer")
+
+    async with sessionmaker_fixture() as session:
+        user = (await session.execute(select(User).where(User.email == "admin@example.com"))).scalar_one()
+        file_record = File(
+            workspace_id=UUID(workspace["id"]),
+            uploaded_by=user.id,
+            kind=FileKind.DATASET,
+            storage_uri="local://test.csv",
+            mime="text/csv",
+            size_bytes=100,
+            sha256="0" * 64,
+        )
+        session.add(file_record)
+        await session.flush()
+        dataset = Dataset(
+            file_id=file_record.id,
+            schema_json={"filename": "test.csv"},
+            profile_json={
+                "status": "profiled",
+                "row_count": 2,
+                "column_count": 2,
+                "column_names": ["age", "hba1c"],
+                "duplicate_row_count": 0,
+                "warnings": [],
+                "columns": [
+                    {
+                        "name": "age",
+                        "inferred_type": "numeric",
+                        "missing_count": 0,
+                        "missing_percent": 0,
+                        "unique_count": 2,
+                        "numeric_stats": {"count": 2, "mean": 45},
+                        "outlier_flags": {"method": "iqr", "count": 0},
+                    },
+                    {
+                        "name": "hba1c",
+                        "inferred_type": "numeric",
+                        "missing_count": 1,
+                        "missing_percent": 50,
+                        "unique_count": 1,
+                        "numeric_stats": {"count": 1, "mean": 7.2},
+                        "outlier_flags": {"method": "iqr", "count": 0},
+                    },
+                    {
+                        "name": "notes",
+                        "inferred_type": "categorical_or_text",
+                        "missing_count": 0,
+                        "missing_percent": 0,
+                        "unique_count": 1,
+                        "top_values": [{"value": "raw_patient_row", "count": 1}]
+                    },
+                ],
+                "raw_patient_row": "must not reach LLM",
+            },
+            status=DatasetStatus.PROFILED,
+        )
+        session.add(dataset)
+        await session.commit()
+        dataset_id = dataset.id
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(admin),
+        json={
+            "mode": "dataset_explorer",
+            "creativity_level": "balanced",
+            "prompt": "Interpret the dataset profile.",
+            "options": {"dataset_id": str(dataset_id)},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    agent_run = response.json()["agent_run"]
+    assert agent_run["status"] == "completed"
+    assert agent_run["mode"] == "dataset_explorer"
+    assert agent_run["model_profile"] == "dataset_explorer_phase_3a"
+    assert [step["agent_name"] for step in agent_run["steps"]] == [
+        "dataset_profile",
+        "dataset_synthesis",
+        "dataset_critic",
+        "safety",
+        "final_response",
+    ]
+    profile_step = agent_run["steps"][0]["output_json"]
+    assert profile_step["raw_rows_included"] is False
+    assert "raw_patient_row" not in str(profile_step)
+    final_output = agent_run["steps"][-1]["output_json"]
+    assert "not proof of statistical" in " ".join(final_output["limitations"])
+
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run["id"]),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Dataset Explorer Result" in final_message.content_md
+        assert "not causal proof" in final_message.content_md
+        audit_result = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+        )
+        actions = list(audit_result.scalars())
+        assert "dataset_explorer.run.create" in actions
+        assert "dataset_explorer.run.complete" in actions
 
 
 @pytest.mark.asyncio

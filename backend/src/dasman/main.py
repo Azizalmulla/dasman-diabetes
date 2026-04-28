@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from dasman.api.routers.agent_runs import router as agent_runs_router
 from dasman.api.routers.auth import router as auth_router
+from dasman.api.routers.datasets import router as datasets_router
 from dasman.api.routers.messages import router as messages_router
 from dasman.api.routers.workspaces import router as workspaces_router
 from dasman.config import Settings, get_settings
@@ -25,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workspaces_router, prefix="/api")
     app.include_router(messages_router, prefix="/api")
     app.include_router(agent_runs_router, prefix="/api")
+    app.include_router(datasets_router, prefix="/api")
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

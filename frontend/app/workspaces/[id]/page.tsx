@@ -21,7 +21,13 @@ const moduleCards = [
     description: "Assess whether an idea is common, partially studied, or underexplored.",
     cta: "Open Novelty Radar",
   },
-  { name: "Dataset Explorer", href: "#", enabled: false, description: "", cta: "" },
+  {
+    name: "Dataset Explorer",
+    href: "datasets",
+    enabled: true,
+    description: "Upload CSV/Excel data for profiling and research-angle suggestions.",
+    cta: "Open Dataset Explorer",
+  },
   { name: "Imaging Assistant", href: "#", enabled: false, description: "", cta: "" },
   {
     name: "Experiment Designer",
