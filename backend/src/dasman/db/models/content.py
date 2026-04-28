@@ -94,6 +94,41 @@ class Dataset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
 
+class AnalysisJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "analysis_jobs"
+    __table_args__ = (
+        Index("ix_analysis_jobs_dataset_created", "dataset_id", "created_at"),
+        Index("ix_analysis_jobs_workspace_created", "workspace_id", "created_at"),
+    )
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("datasets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    analysis_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    selected_variables_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    result_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    chart_files_json: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Image(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "images"
 

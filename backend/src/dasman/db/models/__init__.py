@@ -1,6 +1,15 @@
 from dasman.db.models.agent import AgentRun, AgentStep, PromptVersion, ToolCall
 from dasman.db.models.audit import AuditLog
-from dasman.db.models.content import Dataset, File, Hypothesis, Image, LiteratureResult, Message, Report
+from dasman.db.models.content import (
+    AnalysisJob,
+    Dataset,
+    File,
+    Hypothesis,
+    Image,
+    LiteratureResult,
+    Message,
+    Report,
+)
 from dasman.db.models.organization import Organization
 from dasman.db.models.user import (
     ApiKey,
@@ -17,6 +26,7 @@ from dasman.db.models.workspace import Workspace, WorkspaceMember
 __all__ = [
     "AgentRun",
     "AgentStep",
+    "AnalysisJob",
     "ApiKey",
     "AuditLog",
     "Dataset",

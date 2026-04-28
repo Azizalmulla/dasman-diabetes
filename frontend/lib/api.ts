@@ -365,6 +365,22 @@ export type DatasetFinalOutput = {
   profile_summary: Record<string, unknown>;
 };
 
+export type AnalysisJob = {
+  id: string;
+  dataset_id: string;
+  workspace_id: string;
+  created_by: string | null;
+  question: string;
+  analysis_type: string;
+  selected_variables_json: string[];
+  status: string;
+  result_json: Record<string, unknown> | null;
+  chart_files_json: Array<Record<string, unknown>> | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(
