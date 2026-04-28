@@ -20,6 +20,7 @@ from dasman.db.models.enums import AgentRunMode, MessageRole, RunStatus
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
+from dasman.evidence.adapters import ExternalEvidenceToolset, build_default_evidence_toolset
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
 from dasman.schemas.agent_run import (
@@ -38,6 +39,19 @@ def get_llm_registry(settings: Settings = Depends(get_settings)) -> LLMRegistry:
 
 def get_prompt_registry(settings: Settings = Depends(get_settings)) -> PromptRegistry:
     return PromptRegistry(settings.prompt_registry_path)
+
+
+def get_evidence_toolset(settings: Settings = Depends(get_settings)) -> ExternalEvidenceToolset:
+    return build_default_evidence_toolset(
+        pubmed_max_results=settings.pubmed_max_results,
+        semantic_scholar_max_results=settings.semantic_scholar_max_results,
+        clinical_trials_max_results=settings.clinical_trials_max_results,
+        timeout_seconds=settings.external_tool_timeout_seconds,
+        ncbi_email=settings.ncbi_email,
+        ncbi_tool=settings.ncbi_tool,
+        ncbi_api_key=settings.ncbi_api_key,
+        semantic_scholar_api_key=settings.semantic_scholar_api_key,
+    )
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -136,15 +150,17 @@ async def create_agent_run(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
     llm_registry: LLMRegistry = Depends(get_llm_registry),
     prompt_registry: PromptRegistry = Depends(get_prompt_registry),
+    evidence_toolset: ExternalEvidenceToolset = Depends(get_evidence_toolset),
 ) -> AgentRunResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
     if payload.mode != AgentRunMode.DISCOVERY_LAB:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only Discovery Lab runs are supported in Phase 1D",
+            detail="Only Discovery Lab runs are supported in Phase 2A",
         )
 
     now = datetime.now(UTC)
@@ -156,11 +172,12 @@ async def create_agent_run(
         input_json={
             "prompt": payload.prompt,
             "workflow": "discovery_lab",
-            "evidence_status": "stubbed_example_evidence",
-            "notice": "Phase 1D Discovery Lab skeleton. Evidence tools are stubbed.",
+            "evidence_status": "pending",
+            "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
+            "notice": "Phase 2A Discovery Lab evidence foundation.",
         },
         status=RunStatus.RUNNING,
-        model_profile="discovery_lab_phase_1d",
+        model_profile="discovery_lab_phase_2a",
         model_used=None,
         input_tokens=0,
         output_tokens=0,
@@ -199,7 +216,11 @@ async def create_agent_run(
         actor_user_id=current_user.id,
         entity_type="agent_run",
         entity_id=agent_run.id,
-        metadata={"workspace_id": str(workspace_id), "mode": payload.mode.value, "stubbed": True},
+        metadata={
+            "workspace_id": str(workspace_id),
+            "mode": payload.mode.value,
+            "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
+        },
         request=request,
     )
     await write_audit_log(
@@ -220,6 +241,8 @@ async def create_agent_run(
             user=current_user,
             llm=llm_registry,
             prompts=prompt_registry,
+            settings=settings,
+            evidence_toolset=evidence_toolset,
         )
     )
     try:
@@ -254,7 +277,10 @@ async def create_agent_run(
             actor_user_id=current_user.id,
             entity_type="agent_run",
             entity_id=agent_run.id,
-            metadata={"workspace_id": str(workspace_id), "evidence_status": "stubbed_example_evidence"},
+            metadata={
+                "workspace_id": str(workspace_id),
+                "evidence_status": final_output.get("evidence_status"),
+            },
             request=request,
         )
     except Exception:

@@ -2,6 +2,10 @@
 
 Critique the proposed Discovery Lab hypotheses.
 
+Preserve the creative research value of AI-generated hypotheses. Your job is not to make the output
+boring or evidence-summary-only; identify assumptions, missing evidence, and validation paths while
+allowing speculative but testable ideas to remain clearly labeled.
+
 Return strict JSON:
 
 ```json
@@ -21,5 +25,5 @@ Return strict JSON:
 }
 ```
 
-Do not cite stubbed evidence as real literature. Do not invent paper titles, author names, PubMed
-IDs, DOI links, NCT numbers, URLs, or specific studies while real evidence tools are not connected.
+Only mention specific papers, trials, authors, PubMed IDs, DOI links, NCT numbers, URLs, or journals
+if they are present in the provided evidence sources. Do not invent or repair missing source details.

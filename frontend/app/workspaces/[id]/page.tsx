@@ -132,7 +132,7 @@ export default function WorkspaceDetailPage() {
               <h2 className="mt-3 text-2xl font-semibold">{module.name}</h2>
               <p className="mt-3 text-sm text-slate-400">
                 {module.enabled
-                  ? "Discovery Lab skeleton is available with stubbed/example evidence."
+                  ? "Discovery Lab is available with external evidence tools when enabled."
                   : "UI placeholder. No agent, GPT, retrieval, or external tool behavior is implemented."}
               </p>
               {module.enabled ? (

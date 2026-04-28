@@ -86,6 +86,25 @@ export type AgentRun = {
   steps: AgentStep[];
 };
 
+export type EvidenceSource = {
+  source_id: string;
+  source_type: "pubmed" | "semantic_scholar" | "clinical_trials";
+  source_name: string;
+  title: string;
+  abstract_or_summary: string | null;
+  authors: string[];
+  year_or_date: string | null;
+  url: string | null;
+  external_id: string | null;
+  doi: string | null;
+  journal_or_venue: string | null;
+  trial_status: string | null;
+  conditions: string[];
+  interventions: string[];
+  relevance_reason: string | null;
+  retrieved_at: string;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(

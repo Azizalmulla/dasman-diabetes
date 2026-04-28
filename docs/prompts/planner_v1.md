@@ -8,7 +8,7 @@ Return strict JSON:
 {
   "plan": ["step 1", "step 2", "step 3"],
   "key_domains": ["domain"],
-  "stub_evidence_queries": ["query"]
+  "evidence_queries": ["query"]
 }
 ```
 

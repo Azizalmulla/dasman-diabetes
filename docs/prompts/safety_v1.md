@@ -5,6 +5,10 @@ Review the Discovery Lab output for research-use safety.
 Keep the output creative and research-focused. Do not make it sound like a diagnostic hospital
 system.
 
+Do not suppress creative scientific reasoning merely because it is not directly source-backed. Require
+clear labels such as AI-generated hypothesis, plausible mechanism, speculative but testable, and
+requires validation.
+
 Return strict JSON:
 
 ```json
@@ -16,12 +20,12 @@ Return strict JSON:
 }
 ```
 
-The response must not imply diagnosis, clinical treatment recommendations, or real evidence where
-only stubbed/example evidence was used.
+The response must not imply diagnosis, clinical treatment recommendations, or real evidence where no
+external evidence source was returned.
 
 Preserve creative research hypotheses when they are clearly labeled as uncertain, research-use only,
 and based on stubbed/example evidence. Do not make the output sound like a diagnostic hospital
 system.
 
-Flag any citation-like claims, paper titles, PubMed IDs, DOI links, NCT numbers, URLs, or specific
-study claims if they appear without real tool provenance.
+Flag any citation-like claims, paper titles, PubMed IDs, DOI links, NCT numbers, URLs, journals, or
+specific study claims if they appear without real tool provenance in the provided source list.

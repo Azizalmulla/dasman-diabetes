@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 
 import {
   AgentRun,
+  EvidenceSource,
   Message,
   Workspace,
   apiRequest,
@@ -12,6 +13,28 @@ import {
   getAccessToken,
   streamAgentRun,
 } from "@/lib/api";
+
+function evidenceOutput(run: AgentRun | null) {
+  const step = run?.steps.find((item) => item.agent_name === "external_evidence" || item.agent_name === "stub_evidence");
+  return step?.output_json ?? null;
+}
+
+function evidenceSources(run: AgentRun | null): EvidenceSource[] {
+  const output = evidenceOutput(run);
+  const sources = output?.sources;
+  return Array.isArray(sources) ? (sources as EvidenceSource[]) : [];
+}
+
+function toolWarnings(run: AgentRun | null): string[] {
+  const output = evidenceOutput(run);
+  const warnings = output?.tool_warnings;
+  return Array.isArray(warnings) ? warnings.map(String) : [];
+}
+
+function evidenceStatus(run: AgentRun | null) {
+  const output = evidenceOutput(run);
+  return typeof output?.evidence_status === "string" ? output.evidence_status : "not run";
+}
 
 export default function DiscoveryLabPage() {
   const params = useParams<{ id: string }>();
@@ -109,13 +132,13 @@ export default function DiscoveryLabPage() {
           <p className="text-sm uppercase tracking-[0.25em] text-cyan-300">Discovery Lab</p>
           <h1 className="mt-3 text-4xl font-semibold">{workspace?.name ?? "Workspace"}</h1>
           <p className="mt-3 max-w-3xl text-slate-400">
-            Phase 1D Discovery Lab skeleton. Hypothesis synthesis, critic, and safety steps may call
-            the configured GPT model, but evidence tools remain stubbed/example only.
+            Phase 2A Discovery Lab foundation. Real external evidence tools can query PubMed,
+            Semantic Scholar, and ClinicalTrials.gov when enabled by backend configuration.
           </p>
           <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
-            Evidence is stubbed/example evidence. No real literature search was performed. No
-            PubMed, Semantic Scholar, ClinicalTrials.gov, Open Targets, Monarch, guideline, RAG, or
-            internal document search is performed.
+            No internal Dasman document RAG, imaging, OpenClaw, or broad RAG pipeline is used here.
+            The final source list is rendered from backend-normalized tool outputs only. If real
+            evidence tools are disabled, the run will be clearly labeled as stubbed/example evidence.
           </p>
         </div>
 
@@ -157,6 +180,11 @@ export default function DiscoveryLabPage() {
             <h2 className="text-2xl font-semibold">Timeline</h2>
             {latestRun ? <p className="mt-3 text-sm text-slate-400">Status: {latestRun.status}</p> : null}
             {latestRun ? (
+              <p className="mt-2 rounded-lg bg-slate-950 p-3 text-sm text-cyan-100">
+                Evidence status: {evidenceStatus(latestRun)}
+              </p>
+            ) : null}
+            {latestRun ? (
               <ol className="mt-4 space-y-2">
                 {latestRun.steps.map((step) => (
                   <li className="rounded-lg bg-slate-950 p-3 text-sm" key={step.id}>
@@ -167,7 +195,13 @@ export default function DiscoveryLabPage() {
                       </span>
                     ) : null}
                     {step.tool_calls.length ? (
-                      <span className="block text-xs text-amber-200">Stubbed tool call recorded</span>
+                      <span className="block text-xs text-amber-200">
+                        {step.tool_calls.length} evidence tool call
+                        {step.tool_calls.length === 1 ? "" : "s"} recorded
+                      </span>
+                    ) : null}
+                    {step.tool_calls.some((toolCall) => toolCall.error) ? (
+                      <span className="block text-xs text-red-300">One or more tool errors captured</span>
                     ) : null}
                   </li>
                 ))}
@@ -188,6 +222,49 @@ export default function DiscoveryLabPage() {
             ) : null}
           </aside>
         </section>
+
+        {latestRun ? (
+          <section className="mt-8 grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-2xl font-semibold">Sources Used</h2>
+              {evidenceSources(latestRun).length ? (
+                <ol className="mt-4 space-y-3">
+                  {evidenceSources(latestRun).map((source, index) => (
+                    <li className="rounded-xl bg-slate-950 p-4 text-sm" key={`${source.source_type}-${source.external_id}-${index}`}>
+                      <p className="font-medium text-slate-100">{source.title}</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {source.source_id} · {source.source_type} · {source.external_id ?? "no external id"} ·{" "}
+                        {source.year_or_date ?? "date unavailable"}
+                      </p>
+                      {source.url ? (
+                        <a className="mt-2 block text-xs text-cyan-200" href={source.url}>
+                          {source.url}
+                        </a>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No real external sources were returned.</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-2xl font-semibold">Tool Warnings</h2>
+              {toolWarnings(latestRun).length ? (
+                <ul className="mt-4 space-y-2 text-sm text-amber-100">
+                  {toolWarnings(latestRun).map((warning, index) => (
+                    <li className="rounded-lg bg-amber-400/10 p-3" key={`${warning}-${index}`}>
+                      {warning}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No evidence tool warnings for this run.</p>
+              )}
+            </div>
+          </section>
+        ) : null}
 
         {finalMessage ? (
           <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">

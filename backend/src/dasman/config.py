@@ -42,6 +42,17 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     prompt_registry_path: str = "/docs/prompts"
 
+    enable_real_evidence_tools: bool = False
+    pubmed_max_results: int = 5
+    semantic_scholar_max_results: int = 5
+    clinical_trials_max_results: int = 5
+    external_evidence_total_source_cap: int = 12
+    external_tool_timeout_seconds: float = 10.0
+    ncbi_email: str | None = None
+    ncbi_tool: str | None = "dasman-diabetes-workstation"
+    ncbi_api_key: str | None = None
+    semantic_scholar_api_key: str | None = None
+
     storage_backend: str = "local"
     local_storage_root: str = "/app/storage"
 

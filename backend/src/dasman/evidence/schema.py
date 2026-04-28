@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from typing import Literal
+
+SourceType = Literal["pubmed", "semantic_scholar", "clinical_trials"]
+
+
+@dataclass(frozen=True)
+class ExternalEvidenceItem:
+    source_type: SourceType
+    source_name: str
+    title: str
+    abstract_or_summary: str | None = None
+    authors: list[str] = field(default_factory=list)
+    year_or_date: str | None = None
+    url: str | None = None
+    external_id: str | None = None
+    doi: str | None = None
+    journal_or_venue: str | None = None
+    trial_status: str | None = None
+    conditions: list[str] = field(default_factory=list)
+    interventions: list[str] = field(default_factory=list)
+    relevance_reason: str | None = None
+    retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        data["retrieved_at"] = self.retrieved_at.isoformat()
+        data["source_id"] = self.source_key
+        return data
+
+    @property
+    def source_key(self) -> str:
+        return f"{self.source_type}:{self.external_id or self.title}"
+
+
+@dataclass(frozen=True)
+class EvidenceToolResult:
+    tool_name: str
+    source_type: SourceType
+    query: str
+    max_results: int
+    items: list[ExternalEvidenceItem] = field(default_factory=list)
+    error: str | None = None
+    latency_ms: int | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.error is None
+
+    def to_output_json(self) -> dict:
+        return {
+            "source_type": self.source_type,
+            "source_name": self.tool_name,
+            "query": self.query,
+            "max_results": self.max_results,
+            "items": [item.to_dict() for item in self.items],
+            "result_count": len(self.items),
+            "error": self.error,
+            "latency_ms": self.latency_ms,
+        }

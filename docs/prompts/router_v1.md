@@ -12,4 +12,4 @@ Return strict JSON:
 }
 ```
 
-Only route to `discovery_lab` in Phase 1D.
+Only route to `discovery_lab` in Phase 2A.
