@@ -231,6 +231,62 @@ export type NoveltyFinalOutput = {
   tool_warnings: string[];
 };
 
+export type StudyVariable = {
+  variable: string;
+  type: string;
+  reason_needed: string;
+};
+
+export type StudyConfounder = {
+  confounder: string;
+  why_it_matters: string;
+  how_to_control: string;
+};
+
+export type EvidenceBackedDesignNote = {
+  note: string;
+  source_ids: string[];
+};
+
+export type AiDesignReasoning = {
+  idea: string;
+  speculative_level: "low" | "medium" | "high";
+  validation_needed: string;
+};
+
+export type ExperimentFinalOutput = {
+  study_title: string;
+  research_question: string;
+  background_rationale: string;
+  hypothesis: string;
+  study_design_type: string;
+  target_population: string;
+  inclusion_criteria: string[];
+  exclusion_criteria: string[];
+  exposure_or_intervention: string;
+  comparator_or_control: string;
+  primary_outcome: string;
+  secondary_outcomes: string[];
+  variables_to_collect: StudyVariable[];
+  confounders_to_control: StudyConfounder[];
+  data_collection_plan: string;
+  sample_size_considerations: string;
+  statistical_analysis_plan: string;
+  feasibility_risks: string[];
+  ethical_privacy_notes: string[];
+  expected_contribution: string;
+  publication_angle: string;
+  limitations: string[];
+  next_steps: string[];
+  evidence_backed_design_notes: EvidenceBackedDesignNote[];
+  ai_generated_design_reasoning: AiDesignReasoning[];
+  critic_review: Record<string, string | string[]>;
+  safety_review: Record<string, unknown>;
+  evidence_status: string;
+  sources_used: EvidenceSource[];
+  tool_warnings: string[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(

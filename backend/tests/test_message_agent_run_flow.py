@@ -97,6 +97,78 @@ class FakeLLMProvider:
               }
             }
             """
+        elif "Experiment Planner Prompt" in system_prompt:
+            content = """
+            {
+              "research_objective": "Design a CGM variability study",
+              "extracted_concepts": {
+                "population": "adults with diabetes",
+                "exposure_or_intervention": "CGM variability",
+                "outcome": "microvascular risk",
+                "disease_area": "diabetes complications",
+                "data_modality": "EHR and CGM",
+                "geography": "GCC"
+              },
+              "preferred_design_type": "retrospective cohort",
+              "evidence_queries": ["CGM variability microvascular cohort"]
+            }
+            """
+        elif "Experiment Synthesis Prompt" in system_prompt:
+            content = """
+            {
+              "study_title": "CGM variability and microvascular risk",
+              "research_question": "Does CGM variability predict microvascular risk?",
+              "background_rationale": "A methods-ready design can test the association.",
+              "hypothesis": "Higher CGM variability predicts microvascular risk.",
+              "study_design_type": "retrospective cohort",
+              "target_population": "Adults with type 2 diabetes.",
+              "inclusion_criteria": ["type 2 diabetes", "available CGM summary"],
+              "exclusion_criteria": ["missing outcome data"],
+              "exposure_or_intervention": "CGM variability",
+              "comparator_or_control": "Lower variability group",
+              "primary_outcome": "incident microvascular complication",
+              "secondary_outcomes": ["HbA1c change"],
+              "variables_to_collect": [
+                {"variable": "age", "type": "confounder", "reason_needed": "risk adjustment"}
+              ],
+              "confounders_to_control": [
+                {
+                  "confounder": "diabetes duration",
+                  "why_it_matters": "affects complication risk",
+                  "how_to_control": "multivariable adjustment"
+                }
+              ],
+              "data_collection_plan": "Extract structured EHR and CGM summaries.",
+              "sample_size_considerations": "Estimate precision before analysis.",
+              "statistical_analysis_plan": "Multivariable regression with sensitivity analyses.",
+              "feasibility_risks": ["data missingness"],
+              "ethical_privacy_notes": ["de-identification"],
+              "expected_contribution": "A publishable diabetes methods study.",
+              "publication_angle": "CGM-derived risk stratification.",
+              "limitations": ["observational design"],
+              "next_steps": ["confirm variables", "draft protocol"],
+              "evidence_backed_design_notes": [],
+              "ai_generated_design_reasoning": [
+                {
+                  "idea": "Use retrospective cohort design first.",
+                  "speculative_level": "medium",
+                  "validation_needed": "Methods review."
+                }
+              ]
+            }
+            """
+        elif "Experiment Critic Prompt" in system_prompt:
+            content = """
+            {
+              "overall_critique": "Design is feasible but needs stronger confounding control.",
+              "design_weaknesses": ["observational inference"],
+              "bias_and_confounding_risks": ["treatment intensity"],
+              "feasibility_concerns": ["CGM availability"],
+              "analysis_plan_concerns": ["missing data plan"],
+              "ethics_privacy_concerns": ["data governance"],
+              "recommended_revisions": ["predefine sensitivity analyses"]
+            }
+            """
         elif "Planner Prompt" in system_prompt:
             content = '{"plan":["route","synthesize"],"key_domains":["HbA1c"],"stub_evidence_queries":["HbA1c"]}'
         elif "Discovery Synthesis Prompt" in system_prompt:
@@ -565,6 +637,155 @@ async def test_novelty_radar_failure_emits_fail_audit_event(
             action_names = list(audit_result.scalars())
             assert "novelty.run.create" in action_names
             assert "novelty.run.fail" in action_names
+
+
+@pytest.mark.asyncio
+async def test_experiment_designer_requires_workspace_access_and_emits_audit_events(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    await register_user(client, email="admin@example.com")
+    owner = await register_user(client, email="owner@example.com")
+    other = await register_user(client, email="other@example.com")
+    workspace = await create_workspace(client, owner, name="Experiment Access")
+
+    no_access = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(other),
+        json={
+            "mode": "experiment_designer",
+            "creativity_level": "balanced",
+            "prompt": "Design a CGM variability study.",
+            "options": {"study_preference": "retrospective"},
+        },
+    )
+    assert no_access.status_code == 403
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(owner),
+        json={
+            "mode": "experiment_designer",
+            "creativity_level": "balanced",
+            "prompt": "Design a CGM variability study.",
+            "options": {"study_preference": "retrospective"},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    agent_run = response.json()["agent_run"]
+    assert agent_run["status"] == "completed"
+    assert agent_run["mode"] == "experiment_designer"
+    assert agent_run["model_profile"] == "experiment_designer_phase_2e"
+    assert agent_run["input_json"]["options"] == {"study_preference": "retrospective"}
+    assert [step["agent_name"] for step in agent_run["steps"]] == [
+        "experiment_planner",
+        "stub_evidence",
+        "experiment_synthesis",
+        "experiment_critic",
+        "safety",
+        "final_response",
+    ]
+    assert agent_run["steps"][-1]["output_json"]["study_title"] == (
+        "CGM variability and microvascular risk"
+    )
+
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run["id"]),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Experiment Designer Result" in final_message.content_md
+
+        audit_result = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+        )
+        action_names = list(audit_result.scalars())
+        assert "experiment.run.create" in action_names
+        assert "experiment.run.complete" in action_names
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_run_experiment_designer(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    viewer = await register_user(client, email="viewer@example.com")
+    workspace = await create_workspace(client, admin, name="Experiment Viewer")
+
+    async with sessionmaker_fixture() as session:
+        viewer_user = (
+            await session.execute(select(User).where(User.email == "viewer@example.com"))
+        ).scalar_one()
+        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
+        session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
+        session.add(
+            WorkspaceMember(
+                workspace_id=UUID(workspace["id"]),
+                user_id=viewer_user.id,
+                role=WorkspaceMemberRole.VIEWER,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(viewer),
+        json={
+            "mode": "experiment_designer",
+            "creativity_level": "balanced",
+            "prompt": "Viewer should not run experiment design.",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_experiment_designer_failure_emits_fail_audit_event(
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    settings = Settings(app_env="test", jwt_secret_key="test-secret-key-that-is-long-enough")
+    app = create_app(settings)
+
+    async def override_get_db_session() -> AsyncIterator:
+        async with sessionmaker_fixture() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        admin = await register_user(client, email="admin@example.com")
+        workspace = await create_workspace(client, admin, name="Failing Experiment")
+        response = await client.post(
+            f"/api/workspaces/{workspace['id']}/agent-runs",
+            headers=auth_headers(admin),
+            json={
+                "mode": "experiment_designer",
+                "creativity_level": "balanced",
+                "prompt": "fail experiment please",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        agent_run = response.json()["agent_run"]
+        assert agent_run["status"] == "failed"
+
+        async with sessionmaker_fixture() as session:
+            audit_result = await session.execute(
+                select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+            )
+            action_names = list(audit_result.scalars())
+            assert "experiment.run.create" in action_names
+            assert "experiment.run.fail" in action_names
 
 
 @pytest.mark.asyncio

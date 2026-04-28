@@ -8,8 +8,10 @@ from dasman.agents.orchestrator import (
     DiscoveryLabOrchestrator,
     _evidence_output,
     _normalize_discovery_output,
+    _normalize_experiment_output,
     _normalize_novelty_output,
     render_discovery_markdown,
+    render_experiment_markdown,
     render_novelty_markdown,
 )
 from dasman.config import Settings
@@ -525,6 +527,126 @@ def test_clinical_trial_overlap_uses_clinicaltrials_sources_only() -> None:
 
     assert normalized["clinical_trials_overlap"]["matching_trial_source_ids"] == []
     assert normalized["clinical_trials_overlap"]["status"] == "none_found"
+
+
+def test_experiment_design_notes_require_valid_source_ids_and_scrub_fake_citations() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="pubmed",
+        source_name="PubMed",
+        title="Returned design source",
+        external_id="12345",
+        retrieved_at=datetime.now(UTC),
+    )
+    normalized = _normalize_experiment_output(
+        {
+            "study_title": "CGM variability cohort",
+            "research_question": "Does CGM variability predict microvascular risk?",
+            "background_rationale": "Design note should not cite PMID: 999999.",
+            "hypothesis": "Higher variability predicts risk.",
+            "study_design_type": "retrospective cohort",
+            "target_population": "Adults with type 2 diabetes.",
+            "inclusion_criteria": ["type 2 diabetes"],
+            "exclusion_criteria": ["missing CGM"],
+            "exposure_or_intervention": "CGM variability",
+            "comparator_or_control": "Lower variability group",
+            "primary_outcome": "microvascular complication",
+            "secondary_outcomes": ["HbA1c change"],
+            "variables_to_collect": [
+                {"variable": "age", "type": "confounder", "reason_needed": "Adjustment"}
+            ],
+            "confounders_to_control": [
+                {
+                    "confounder": "diabetes duration",
+                    "why_it_matters": "Affects risk",
+                    "how_to_control": "Regression adjustment",
+                }
+            ],
+            "data_collection_plan": "Extract structured records.",
+            "sample_size_considerations": "Estimate detectable effect.",
+            "statistical_analysis_plan": "Multivariable regression.",
+            "feasibility_risks": ["missingness"],
+            "ethical_privacy_notes": ["de-identification"],
+            "expected_contribution": "Methods-ready study.",
+            "publication_angle": "Risk stratification.",
+            "limitations": ["observational design"],
+            "next_steps": ["protocol review"],
+            "evidence_backed_design_notes": [
+                {
+                    "note": "Returned source can inform covariate selection.",
+                    "source_ids": ["pubmed:12345", "pubmed:999999"],
+                },
+                {
+                    "note": "Invalid note should drop.",
+                    "source_ids": ["pubmed:999999"],
+                },
+            ],
+            "ai_generated_design_reasoning": [
+                {
+                    "idea": "Use a practical retrospective design.",
+                    "speculative_level": "medium",
+                    "validation_needed": "Methods review.",
+                }
+            ],
+        },
+        idea="CGM variability idea",
+        planner_output={},
+        design_preference="retrospective",
+        creativity_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+    rendered = render_experiment_markdown(
+        {**normalized, "sources_used": [returned_source.to_dict()], "tool_warnings": []}
+    )
+
+    assert normalized["evidence_backed_design_notes"] == [
+        {
+            "note": "Returned source can inform covariate selection.",
+            "source_ids": ["pubmed:12345"],
+        }
+    ]
+    assert "Invalid note should drop" not in rendered
+    assert "PMID: 999999" not in rendered
+    assert "pubmed:999999" not in rendered
+    assert "Returned design source" in rendered
+    assert "Use a practical retrospective design." in rendered
+
+
+def test_experiment_no_evidence_found_still_returns_limited_study_design() -> None:
+    normalized = _normalize_experiment_output(
+        {
+            "study_title": "Source-free pilot",
+            "research_question": "Can this idea be studied?",
+            "hypothesis": "The association is testable.",
+            "study_design_type": "pilot study",
+            "target_population": "Adults with diabetes.",
+            "primary_outcome": "Feasibility endpoint.",
+            "evidence_backed_design_notes": [
+                {"note": "Fake design note.", "source_ids": ["pubmed:111111"]}
+            ],
+            "ai_generated_design_reasoning": [
+                {
+                    "idea": "Start with a pilot design without pretending evidence exists.",
+                    "speculative_level": "high",
+                    "validation_needed": "Expert review and protocol development.",
+                }
+            ],
+        },
+        idea="pilot study idea",
+        planner_output={},
+        design_preference="pilot",
+        creativity_level="wild",
+        evidence_status="no_external_evidence_found",
+        evidence_items=[],
+    )
+    rendered = render_experiment_markdown({**normalized, "sources_used": [], "tool_warnings": []})
+
+    assert normalized["study_design_type"] == "pilot study"
+    assert normalized["evidence_backed_design_notes"] == []
+    assert "No useful external evidence was returned" in " ".join(normalized["overall_limitations"])
+    assert "Fake design note" not in rendered
+    assert "No external sources were used." in rendered
+    assert "Start with a pilot design" in rendered
 
 
 def test_evidence_status_changes_for_real_and_partial_results() -> None:

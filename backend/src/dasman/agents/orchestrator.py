@@ -42,7 +42,6 @@ DISALLOWED_CITATION_KEYS = {
     "pubmed_id",
     "reference",
     "references",
-    "study_title",
     "paper_title",
     "url",
 }
@@ -57,6 +56,17 @@ SIMILARITY_TYPES = {"population", "exposure", "outcome", "method", "geography", 
 GCC_GAP_STATUSES = {"present", "absent", "unclear"}
 TRIAL_OVERLAP_STATUSES = {"none_found", "partial_overlap", "strong_overlap"}
 NOVELTY_RECOMMENDATIONS = {"pursue_as_is", "refine_before_pursuing", "likely_not_novel"}
+STUDY_DESIGN_TYPES = {
+    "observational",
+    "retrospective cohort",
+    "prospective cohort",
+    "case-control",
+    "cross-sectional",
+    "randomized trial",
+    "pilot study",
+    "mixed-methods",
+    "other",
+}
 
 
 @dataclass
@@ -425,6 +435,102 @@ class NoveltyRadarOrchestrator(DiscoveryLabOrchestrator):
                 user_payload=synthesis_output,
             )
             final_output = _apply_novelty_critic(
+                synthesis_output,
+                critic_output,
+                evidence_items=evidence_items,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=5,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=evidence_items,
+            )
+            final_output["evidence_status"] = evidence_output["evidence_status"]
+            final_output["sources_used"] = evidence_output["sources"]
+            final_output["tool_warnings"] = evidence_output["tool_warnings"]
+            final_output.setdefault("overall_limitations", []).append(
+                _evidence_limitation_for_status(evidence_output["evidence_status"])
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=6)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+
+class ExperimentDesignerOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        prompt: str,
+        design_preference: str,
+        creativity_level: str,
+    ) -> dict[str, Any]:
+        try:
+            planner_output = await self._run_llm_step(
+                agent_run,
+                ordinal=1,
+                agent_name="experiment_planner",
+                prompt_name="experiment_planner",
+                model=self.context.llm.models.router_planner,
+                user_payload={
+                    "idea": prompt,
+                    "design_preference": design_preference,
+                    "creativity_level": creativity_level,
+                },
+            )
+            evidence_output = await self._run_evidence_step(
+                agent_run,
+                ordinal=2,
+                prompt=prompt,
+                planner_output=planner_output,
+            )
+            evidence_items = _evidence_items_from_output(evidence_output)
+            synthesis_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="experiment_synthesis",
+                prompt_name="experiment_synthesis",
+                model=self.context.llm.models.main,
+                user_payload={
+                    "idea": prompt,
+                    "design_preference": design_preference,
+                    "creativity_level": creativity_level,
+                    "planner_output": planner_output,
+                    "external_evidence": evidence_output,
+                    "allowed_sources": evidence_output["sources"],
+                    "required_evidence_status": evidence_output["evidence_status"],
+                },
+            )
+            synthesis_output = _normalize_experiment_output(
+                synthesis_output,
+                idea=prompt,
+                planner_output=planner_output,
+                design_preference=design_preference,
+                creativity_level=creativity_level,
+                evidence_status=evidence_output["evidence_status"],
+                evidence_items=evidence_items,
+            )
+            critic_output = await self._run_llm_step(
+                agent_run,
+                ordinal=4,
+                agent_name="experiment_critic",
+                prompt_name="experiment_critic",
+                model=self.context.llm.models.critic,
+                user_payload=synthesis_output,
+            )
+            final_output = _apply_experiment_critic(
                 synthesis_output,
                 critic_output,
                 evidence_items=evidence_items,
@@ -1059,6 +1165,207 @@ def _apply_novelty_critic(
     return synthesis
 
 
+def _normalize_experiment_output(
+    output: dict[str, Any],
+    *,
+    idea: str,
+    planner_output: dict[str, Any],
+    design_preference: str,
+    creativity_level: str,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    output.setdefault("research_question", planner_output.get("research_objective") or idea)
+    output["design_preference"] = design_preference
+    output["creativity_level"] = creativity_level
+    output["evidence_status"] = evidence_status
+    output.pop("sources_used", None)
+    output["study_title"] = str(output.get("study_title") or "Untitled diabetes study").strip()
+    output["background_rationale"] = str(output.get("background_rationale") or "").strip()
+    output["hypothesis"] = str(output.get("hypothesis") or idea).strip()
+    output["study_design_type"] = _allowed_value(
+        output.get("study_design_type"),
+        allowed=STUDY_DESIGN_TYPES,
+        fallback=_design_type_fallback(design_preference),
+    )
+    output["target_population"] = str(output.get("target_population") or "").strip()
+    output["inclusion_criteria"] = _string_list(output.get("inclusion_criteria"))
+    output["exclusion_criteria"] = _string_list(output.get("exclusion_criteria"))
+    output["exposure_or_intervention"] = str(
+        output.get("exposure_or_intervention") or ""
+    ).strip()
+    output["comparator_or_control"] = str(output.get("comparator_or_control") or "").strip()
+    output["primary_outcome"] = str(output.get("primary_outcome") or "").strip()
+    output["secondary_outcomes"] = _string_list(output.get("secondary_outcomes"))
+    output["variables_to_collect"] = _normalize_variables_to_collect(
+        output.get("variables_to_collect")
+    )
+    output["confounders_to_control"] = _normalize_confounders_to_control(
+        output.get("confounders_to_control")
+    )
+    output["data_collection_plan"] = str(output.get("data_collection_plan") or "").strip()
+    output["sample_size_considerations"] = str(
+        output.get("sample_size_considerations") or ""
+    ).strip()
+    output["statistical_analysis_plan"] = str(
+        output.get("statistical_analysis_plan") or ""
+    ).strip()
+    output["feasibility_risks"] = _string_list(output.get("feasibility_risks"))
+    output["ethical_privacy_notes"] = _string_list(output.get("ethical_privacy_notes"))
+    output["expected_contribution"] = str(output.get("expected_contribution") or "").strip()
+    output["publication_angle"] = str(output.get("publication_angle") or "").strip()
+    output["limitations"] = _string_list(output.get("limitations"))
+    output["next_steps"] = _string_list(output.get("next_steps")) or [
+        "Review the design with a methods expert.",
+        "Confirm data availability and governance requirements.",
+        "Draft a protocol with prespecified outcomes and analysis plan.",
+    ]
+    output["evidence_backed_design_notes"] = _normalize_evidence_backed_design_notes(
+        output.get("evidence_backed_design_notes"),
+        evidence_items=evidence_items,
+    )
+    output["ai_generated_design_reasoning"] = _normalize_ai_design_reasoning(
+        output.get("ai_generated_design_reasoning"),
+        creativity_level=creativity_level,
+    )
+    output.setdefault("overall_limitations", [])
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        output["overall_limitations"].extend(
+            [
+                (
+                    "No useful external evidence was returned; sources were unavailable from the "
+                    "current search."
+                ),
+                (
+                    "The study design rests on explicit assumptions and requires expert methods "
+                    "review, feasibility review, and validation before protocol use."
+                ),
+            ]
+        )
+    return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
+
+
+def _design_type_fallback(design_preference: str) -> str:
+    mapping = {
+        "observational": "observational",
+        "retrospective": "retrospective cohort",
+        "prospective": "prospective cohort",
+        "pilot": "pilot study",
+    }
+    return mapping.get(design_preference, "observational")
+
+
+def _normalize_variables_to_collect(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        variable = str(item.get("variable") or "").strip()
+        if not variable:
+            continue
+        normalized.append(
+            {
+                "variable": variable,
+                "type": str(item.get("type") or "").strip(),
+                "reason_needed": str(item.get("reason_needed") or "").strip(),
+            }
+        )
+    return normalized
+
+
+def _normalize_confounders_to_control(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        confounder = str(item.get("confounder") or "").strip()
+        if not confounder:
+            continue
+        normalized.append(
+            {
+                "confounder": confounder,
+                "why_it_matters": str(item.get("why_it_matters") or "").strip(),
+                "how_to_control": str(item.get("how_to_control") or "").strip(),
+            }
+        )
+    return normalized
+
+
+def _normalize_evidence_backed_design_notes(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
+        note = str(item.get("note") or "").strip()
+        if not note or not source_ids:
+            continue
+        normalized.append({"note": note, "source_ids": source_ids})
+    return normalized
+
+
+def _normalize_ai_design_reasoning(
+    items: Any,
+    *,
+    creativity_level: str,
+) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        idea = str(item.get("idea") or "").strip()
+        if not idea:
+            continue
+        speculative_level = _allowed_value(
+            item.get("speculative_level"),
+            allowed=SPECULATIVE_LEVELS,
+            fallback="medium",
+        )
+        normalized.append(
+            {
+                "idea": idea,
+                "speculative_level": _bounded_speculative_level(
+                    speculative_level,
+                    creativity_level=creativity_level,
+                ),
+                "validation_needed": str(item.get("validation_needed") or "").strip()
+                or "Methods expert review is required before treating this as a protocol.",
+            }
+        )
+    return normalized
+
+
+def _apply_experiment_critic(
+    synthesis: dict[str, Any],
+    critic: dict[str, Any],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    critic = _sanitize_unapproved_source_claims(critic, evidence_items=evidence_items)
+    synthesis["critic_review"] = {
+        "overall_critique": str(critic.get("overall_critique") or "").strip(),
+        "design_weaknesses": _string_list(critic.get("design_weaknesses")),
+        "bias_and_confounding_risks": _string_list(critic.get("bias_and_confounding_risks")),
+        "feasibility_concerns": _string_list(critic.get("feasibility_concerns")),
+        "analysis_plan_concerns": _string_list(critic.get("analysis_plan_concerns")),
+        "ethics_privacy_concerns": _string_list(critic.get("ethics_privacy_concerns")),
+        "recommended_revisions": _string_list(critic.get("recommended_revisions")),
+    }
+    return synthesis
+
+
 def _evidence_query(prompt: str, planner_output: dict[str, Any]) -> str:
     queries = []
     for key in ("evidence_queries", "trial_queries", "stub_evidence_queries"):
@@ -1373,6 +1680,184 @@ def render_novelty_markdown(output: dict[str, Any]) -> str:
         *[f"- {item}" for item in output.get("overall_limitations", [])],
     ]
     return "\n".join(lines)
+
+
+def render_experiment_markdown(output: dict[str, Any]) -> str:
+    evidence_status = output.get("evidence_status", "unknown")
+    lines = [
+        "## Experiment Designer Result",
+        "",
+        f"**Evidence status:** {evidence_status}",
+        f"**Study design type:** {output.get('study_design_type', '')}",
+        "",
+        f"**Study title:** {output.get('study_title', '')}",
+        f"**Research question:** {output.get('research_question', '')}",
+        f"**Hypothesis:** {output.get('hypothesis', '')}",
+        "",
+        "### Background Rationale",
+        output.get("background_rationale", ""),
+        "",
+        "### Population And Criteria",
+        f"- Target population: {output.get('target_population', '')}",
+        *_render_list("Inclusion", output.get("inclusion_criteria", [])),
+        *_render_list("Exclusion", output.get("exclusion_criteria", [])),
+        "",
+        "### Exposure, Comparator, Outcomes",
+        f"- Exposure/intervention: {output.get('exposure_or_intervention', '')}",
+        f"- Comparator/control: {output.get('comparator_or_control', '')}",
+        f"- Primary outcome: {output.get('primary_outcome', '')}",
+        *_render_list("Secondary outcomes", output.get("secondary_outcomes", [])),
+        "",
+        "### Variables To Collect",
+        *_render_variables(output.get("variables_to_collect", [])),
+        "",
+        "### Confounders To Control",
+        *_render_confounders(output.get("confounders_to_control", [])),
+        "",
+        "### Methods Plan",
+        f"- Data collection: {output.get('data_collection_plan', '')}",
+        f"- Sample size: {output.get('sample_size_considerations', '')}",
+        f"- Statistical analysis: {output.get('statistical_analysis_plan', '')}",
+        "",
+        "### Risks, Ethics, Contribution",
+        *_render_list("Feasibility risks", output.get("feasibility_risks", [])),
+        *_render_list("Ethical/privacy notes", output.get("ethical_privacy_notes", [])),
+        f"- Expected contribution: {output.get('expected_contribution', '')}",
+        f"- Publication angle: {output.get('publication_angle', '')}",
+        *_render_list("Limitations", output.get("limitations", [])),
+        *_render_list("Next steps", output.get("next_steps", [])),
+        "",
+        "### Evidence-Backed Design Notes",
+        *_render_design_notes(output.get("evidence_backed_design_notes", [])),
+        "",
+        "### AI-Generated Design Reasoning",
+        *_render_ai_design_reasoning(output.get("ai_generated_design_reasoning", [])),
+        "",
+        "### Critic Review",
+        *_render_experiment_critic(output.get("critic_review", {})),
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+        "",
+        "### Sources Used",
+        *_render_sources(output.get("sources_used", [])),
+        "",
+        "### Tool Warnings",
+        *_render_tool_warnings(output.get("tool_warnings", []), evidence_status=evidence_status),
+        "",
+        "### Overall Limitations",
+        *[f"- {item}" for item in output.get("overall_limitations", [])],
+    ]
+    return "\n".join(lines)
+
+
+def _render_list(label: str, items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return [f"- {label}: none specified"]
+    return [f"- {label}: {', '.join(map(str, items))}"]
+
+
+def _render_variables(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No variables specified."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('variable', '')} "
+            f"({item.get('type', '')}): {item.get('reason_needed', '')}"
+        )
+    return lines or ["- No variables specified."]
+
+
+def _render_confounders(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No confounders specified."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('confounder', '')}: {item.get('why_it_matters', '')} "
+            f"Control: {item.get('how_to_control', '')}"
+        )
+    return lines or ["- No confounders specified."]
+
+
+def _render_design_notes(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No source-linked design notes were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('note', '')} "
+            f"(source_ids: {', '.join(map(str, item.get('source_ids', [])))})"
+        )
+    return lines or ["- No source-linked design notes were produced."]
+
+
+def _render_ai_design_reasoning(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No AI-generated design reasoning was produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.extend(
+            [
+                (
+                    "- "
+                    f"{item.get('idea', '')} "
+                    f"(speculative level: {item.get('speculative_level', '')})"
+                ),
+                f"  Expert review needed: {item.get('validation_needed', '')}",
+            ]
+        )
+    return lines or ["- No AI-generated design reasoning was produced."]
+
+
+def _render_experiment_critic(critic: Any) -> list[str]:
+    if not isinstance(critic, dict) or not critic:
+        return ["- No critic review was produced."]
+    lines = [f"- Overall critique: {critic.get('overall_critique', '')}"]
+    for key, label in [
+        ("design_weaknesses", "Design weaknesses"),
+        ("bias_and_confounding_risks", "Bias/confounding risks"),
+        ("feasibility_concerns", "Feasibility concerns"),
+        ("analysis_plan_concerns", "Analysis concerns"),
+        ("ethics_privacy_concerns", "Ethics/privacy concerns"),
+        ("recommended_revisions", "Recommended revisions"),
+    ]:
+        values = critic.get(key, [])
+        if isinstance(values, list) and values:
+            lines.append(f"- {label}: {', '.join(map(str, values))}")
+    return lines
+
+
+def _render_safety_review(review: Any) -> list[str]:
+    if not isinstance(review, dict) or not review:
+        return ["- No safety review was produced."]
+    lines = [f"- Research-use note: {review.get('research_use_note', '')}"]
+    unsafe_claims = review.get("unsafe_claims", [])
+    if isinstance(unsafe_claims, list) and unsafe_claims:
+        lines.append(f"- Unsafe claims flagged: {', '.join(map(str, unsafe_claims))}")
+    uncertainty_labels = review.get("required_uncertainty_labels", [])
+    if isinstance(uncertainty_labels, list) and uncertainty_labels:
+        lines.append(
+            f"- Required uncertainty labels: {', '.join(map(str, uncertainty_labels))}"
+        )
+    if "approved_for_research_discussion" in review:
+        lines.append(
+            "- Approved for research discussion: "
+            f"{bool(review.get('approved_for_research_discussion'))}"
+        )
+    return lines
 
 
 def _novelty_mode_label(value: str) -> str:

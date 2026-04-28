@@ -1,6 +1,6 @@
 # Safety Prompt v1
 
-Review the Discovery Lab or Novelty Radar output for research-use safety.
+Review the Discovery Lab, Novelty Radar, or Experiment Designer output for research-use safety.
 
 Keep the output creative and research-focused. Do not make it sound like a diagnostic hospital
 system.
@@ -37,3 +37,7 @@ established study finding.
 For Novelty Radar, prevent clinical overclaims and false certainty about novelty. Do not suppress
 creative research refinement ideas when they are clearly labeled as research-use only and requiring
 validation.
+
+For Experiment Designer, keep the output as research-methods planning. Prevent treatment advice,
+diagnostic claims, or protocol certainty before ethics, privacy, feasibility, and expert methods
+review.

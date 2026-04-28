@@ -13,6 +13,7 @@ class AgentRunCreateRequest(BaseModel):
     mode: AgentRunMode = AgentRunMode.DISCOVERY_LAB
     creativity_level: CreativityLevel = CreativityLevel.BALANCED
     prompt: str = Field(min_length=1, max_length=20000)
+    options: dict = Field(default_factory=dict)
 
 
 class ToolCallOut(BaseModel):

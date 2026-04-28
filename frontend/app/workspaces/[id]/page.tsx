@@ -23,7 +23,13 @@ const moduleCards = [
   },
   { name: "Dataset Explorer", href: "#", enabled: false, description: "", cta: "" },
   { name: "Imaging Assistant", href: "#", enabled: false, description: "", cta: "" },
-  { name: "Experiment Designer", href: "#", enabled: false, description: "", cta: "" },
+  {
+    name: "Experiment Designer",
+    href: "experiment-design",
+    enabled: true,
+    description: "Turn a diabetes research idea into a structured study design.",
+    cta: "Open Experiment Designer",
+  },
   { name: "Report Builder", href: "#", enabled: false, description: "", cta: "" },
 ];
 

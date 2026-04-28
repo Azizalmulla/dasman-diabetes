@@ -13,8 +13,10 @@ from dasman.api.deps import get_current_user
 from dasman.agents.orchestrator import (
     AgentContext,
     DiscoveryLabOrchestrator,
+    ExperimentDesignerOrchestrator,
     NoveltyRadarOrchestrator,
     render_discovery_markdown,
+    render_experiment_markdown,
     render_novelty_markdown,
 )
 from dasman.config import Settings, get_settings
@@ -163,24 +165,19 @@ async def create_agent_run(
 ) -> AgentRunResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
-    if payload.mode not in {AgentRunMode.DISCOVERY_LAB, AgentRunMode.NOVELTY_RADAR}:
+    supported_modes = {
+        AgentRunMode.DISCOVERY_LAB,
+        AgentRunMode.NOVELTY_RADAR,
+        AgentRunMode.EXPERIMENT_DESIGNER,
+    }
+    if payload.mode not in supported_modes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only Discovery Lab and Novelty Radar runs are supported in Phase 2D",
+            detail="Only Discovery Lab, Novelty Radar, and Experiment Designer runs are supported",
         )
-    workflow = (
-        "novelty_radar" if payload.mode == AgentRunMode.NOVELTY_RADAR else "discovery_lab"
-    )
-    model_profile = (
-        "novelty_radar_phase_2d"
-        if payload.mode == AgentRunMode.NOVELTY_RADAR
-        else "discovery_lab_phase_2c"
-    )
-    notice = (
-        "Phase 2D Novelty Radar evidence-linked novelty assessment."
-        if payload.mode == AgentRunMode.NOVELTY_RADAR
-        else "Phase 2C creative Discovery Lab intelligence foundation."
-    )
+    workflow = _workflow_for_mode(payload.mode)
+    model_profile = _model_profile_for_mode(payload.mode)
+    notice = _notice_for_mode(payload.mode)
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -194,6 +191,7 @@ async def create_agent_run(
             "evidence_status": "pending",
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
             "notice": notice,
+            "options": _safe_run_options(payload),
         },
         status=RunStatus.RUNNING,
         model_profile=model_profile,
@@ -242,7 +240,7 @@ async def create_agent_run(
         },
         request=request,
     )
-    workflow_audit_prefix = "novelty" if payload.mode == AgentRunMode.NOVELTY_RADAR else "discovery_lab"
+    workflow_audit_prefix = _audit_prefix_for_mode(payload.mode)
     await write_audit_log(
         db,
         action=f"{workflow_audit_prefix}.run.create",
@@ -267,12 +265,22 @@ async def create_agent_run(
         evidence_toolset=evidence_toolset,
     )
     orchestrator = (
-        NoveltyRadarOrchestrator(context)
+        ExperimentDesignerOrchestrator(context)
+        if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER
+        else NoveltyRadarOrchestrator(context)
         if payload.mode == AgentRunMode.NOVELTY_RADAR
         else DiscoveryLabOrchestrator(context)
     )
     try:
-        if payload.mode == AgentRunMode.NOVELTY_RADAR:
+        if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                design_preference=_design_preference_for_payload(payload),
+                creativity_level=payload.creativity_level.value,
+            )
+            content_md = render_experiment_markdown(final_output)
+        elif payload.mode == AgentRunMode.NOVELTY_RADAR:
             final_output = await orchestrator.run(
                 agent_run,
                 prompt=payload.prompt,
@@ -342,6 +350,51 @@ async def create_agent_run(
     await db.commit()
     await db.refresh(agent_run)
     return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))
+
+
+def _workflow_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.NOVELTY_RADAR:
+        return "novelty_radar"
+    if mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        return "experiment_designer"
+    return "discovery_lab"
+
+
+def _model_profile_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.NOVELTY_RADAR:
+        return "novelty_radar_phase_2d"
+    if mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        return "experiment_designer_phase_2e"
+    return "discovery_lab_phase_2c"
+
+
+def _notice_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.NOVELTY_RADAR:
+        return "Phase 2D Novelty Radar evidence-linked novelty assessment."
+    if mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        return "Phase 2E Experiment Designer evidence-linked study design."
+    return "Phase 2C creative Discovery Lab intelligence foundation."
+
+
+def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
+    if mode == AgentRunMode.NOVELTY_RADAR:
+        return "novelty"
+    if mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        return "experiment"
+    return "discovery_lab"
+
+
+def _design_preference_for_payload(payload: AgentRunCreateRequest) -> str:
+    preference = payload.options.get("study_preference") if isinstance(payload.options, dict) else None
+    allowed = {"observational", "retrospective", "prospective", "pilot", "let_ai_choose"}
+    preference = str(preference or "let_ai_choose")
+    return preference if preference in allowed else "let_ai_choose"
+
+
+def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
+    if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        return {"study_preference": _design_preference_for_payload(payload)}
+    return {}
 
 
 @router.get("/agent-runs/{agent_run_id}", response_model=AgentRunResponse)
