@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+out/
+coverage/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Local services
+data/
+storage/
+minio/
+postgres/
+redis/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+
+# Generated reports and uploads
+uploads/
+reports/generated/
+charts/generated/
