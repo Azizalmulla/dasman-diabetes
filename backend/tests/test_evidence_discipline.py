@@ -253,6 +253,126 @@ def test_llm_sources_used_are_discarded_before_backend_owned_rendering() -> None
     assert "Backend-owned source" in rendered
 
 
+def test_creativity_mode_bounds_speculation_without_blocking_wild_ideas() -> None:
+    output = {
+        "ai_generated_reasoning": [
+            {
+                "id": "reasoning_heat_sleep",
+                "idea": "Connect heat exposure, poor sleep, and glucose variability.",
+                "reasoning_type": "cross_domain_link",
+                "speculative_level": "high",
+                "why_it_is_plausible": "Heat stress and sleep disruption could affect hormones.",
+                "what_would_validate_it": "Wearable temperature, sleep, and CGM time-series data.",
+            }
+        ],
+        "generated_hypotheses": [
+            {
+                "short_title": "Heat-sleep glucose variability",
+                "hypothesis": "Heat exposure may amplify sleep-linked glucose variability.",
+                "hypothesis_type": "speculative_testable",
+                "evidence_relationship": "speculative_testable",
+                "ai_reasoning_ids": ["reasoning_heat_sleep"],
+                "validation_needed": "Prospective wearable and CGM validation.",
+            }
+        ],
+    }
+
+    conservative = _normalize_discovery_output(
+        output.copy(),
+        prompt="diabetes heat sleep",
+        creativity_level="conservative",
+        evidence_status="no_external_evidence_found",
+        evidence_items=[],
+    )
+    wild = _normalize_discovery_output(
+        output.copy(),
+        prompt="diabetes heat sleep",
+        creativity_level="wild",
+        evidence_status="no_external_evidence_found",
+        evidence_items=[],
+    )
+
+    assert conservative["ai_generated_reasoning"][0]["speculative_level"] == "medium"
+    assert wild["ai_generated_reasoning"][0]["speculative_level"] == "high"
+    assert wild["generated_hypotheses"][0]["evidence_relationship"] == "speculative_testable"
+
+
+def test_phase_2c_hypothesis_fields_and_research_program_are_preserved() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="semantic_scholar",
+        source_name="Semantic Scholar",
+        title="Returned source",
+        external_id="paper-2",
+        retrieved_at=datetime.now(UTC),
+    )
+    normalized = _normalize_discovery_output(
+        {
+            "ai_generated_reasoning": [
+                {
+                    "id": "reasoning_1",
+                    "idea": "Use retina variability as a proxy for vascular stress.",
+                    "reasoning_type": "cross_domain_link",
+                    "speculative_level": "medium",
+                    "why_it_is_plausible": "Microvascular tissues can respond to metabolic stress.",
+                    "what_would_validate_it": "Longitudinal retina and CGM measurements.",
+                }
+            ],
+            "generated_hypotheses": [
+                {
+                    "short_title": "Retina-CGM variability",
+                    "hypothesis": "Retina-derived features may predict CGM variability.",
+                    "hypothesis_type": "evidence_supported",
+                    "why_it_matters": "It could identify risk earlier.",
+                    "possible_mechanism": "Microvascular stress response.",
+                    "what_makes_it_interesting": "Connects retina-derived signals to glucose dynamics.",
+                    "novelty_angle": "Cross-domain retina and CGM signal integration.",
+                    "evidence_relationship": "evidence_supported",
+                    "supporting_source_ids": ["semantic_scholar:paper-2", "semantic_scholar:fake"],
+                    "ai_reasoning_ids": ["reasoning_1"],
+                    "novelty_score": 4,
+                    "novelty_reason": "Novel without relying on https://fake.example.",
+                    "impact_score": 5,
+                    "impact_reason": "Could support preventive research workflows.",
+                    "feasibility_score": 3,
+                    "feasibility_reason": "Requires linked retina and CGM data.",
+                    "evidence_strength": "moderate",
+                    "evidence_reason": "Grounded only through returned source IDs.",
+                    "required_data": ["retina features", "CGM metrics"],
+                    "confounders": ["age", "diabetes duration"],
+                    "next_experiment": "Retrospective feasibility cohort.",
+                    "validation_needed": "External cohort validation.",
+                }
+            ],
+            "research_program": {
+                "strongest_research_direction": "Retina-CGM variability",
+                "why_this_direction_wins": "High impact with a practical first study.",
+                "recommended_first_study": "Retrospective linked-data study.",
+                "minimum_dataset_needed": "Retina features, CGM summaries, demographics.",
+                "possible_publication_angle": "Cross-domain diabetes risk stratification.",
+                "next_3_steps": ["Define features", "Audit data availability", "Run pilot model"],
+            },
+        },
+        prompt="retina cgm diabetes",
+        creativity_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+
+    hypothesis = normalized["generated_hypotheses"][0]
+    assert hypothesis["short_title"] == "Retina-CGM variability"
+    assert hypothesis["what_makes_it_interesting"] == "Connects retina-derived signals to glucose dynamics."
+    assert hypothesis["novelty_angle"] == "Cross-domain retina and CGM signal integration."
+    assert hypothesis["evidence_relationship"] == "evidence_supported"
+    assert hypothesis["supporting_source_ids"] == ["semantic_scholar:paper-2"]
+    assert hypothesis["novelty_reason"] == "Novel without relying on [removed unverified source claim]"
+    assert normalized["research_program"]["strongest_research_direction"] == "Retina-CGM variability"
+    assert normalized["research_program"]["next_3_steps"] == [
+        "Define features",
+        "Audit data availability",
+        "Run pilot model",
+    ]
+
+
 def test_evidence_status_changes_for_real_and_partial_results() -> None:
     source = ExternalEvidenceItem(
         source_type="semantic_scholar",

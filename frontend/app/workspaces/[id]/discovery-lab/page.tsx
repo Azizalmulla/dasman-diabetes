@@ -12,6 +12,7 @@ import {
   GeneratedHypothesis,
   MissingEvidenceGap,
   Message,
+  ResearchProgram,
   Workspace,
   apiRequest,
   clearAuth,
@@ -66,6 +67,19 @@ function generatedHypotheses(run: AgentRun | null): GeneratedHypothesis[] {
 function missingEvidence(run: AgentRun | null): MissingEvidenceGap[] {
   const gaps = finalOutput(run)?.unsupported_or_missing_evidence;
   return Array.isArray(gaps) ? gaps : [];
+}
+
+function researchProgram(run: AgentRun | null): ResearchProgram | null {
+  const program = finalOutput(run)?.research_program;
+  return program && typeof program === "object" ? program : null;
+}
+
+function scoreWidth(score: number | string) {
+  const value = Number(score);
+  if (!Number.isFinite(value)) {
+    return "0%";
+  }
+  return `${Math.max(0, Math.min(5, value)) * 20}%`;
 }
 
 export default function DiscoveryLabPage() {
@@ -163,8 +177,16 @@ export default function DiscoveryLabPage() {
         <div className="mt-8 rounded-3xl border border-slate-800 bg-slate-900/70 p-8">
           <p className="text-sm uppercase tracking-[0.25em] text-cyan-300">Discovery Lab</p>
           <h1 className="mt-3 text-4xl font-semibold">{workspace?.name ?? "Workspace"}</h1>
+          <div className="mt-4 flex flex-wrap gap-3 text-xs font-medium">
+            <span className="rounded-full bg-cyan-300 px-3 py-1 text-slate-950">
+              Creativity: {creativityLevel}
+            </span>
+            <span className="rounded-full border border-slate-700 px-3 py-1 text-slate-300">
+              Evidence: {evidenceStatus(latestRun)}
+            </span>
+          </div>
           <p className="mt-3 max-w-3xl text-slate-400">
-            Phase 2B Discovery Lab foundation. Real external evidence tools can query PubMed,
+            Phase 2C Discovery Lab foundation. Real external evidence tools can query PubMed,
             Semantic Scholar, and ClinicalTrials.gov, while GPT-5.5 remains the creative scientist.
           </p>
           <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
@@ -305,6 +327,51 @@ export default function DiscoveryLabPage() {
               )}
             </div>
 
+            {researchProgram(latestRun) ? (
+              <div className="rounded-2xl border border-cyan-300/30 bg-cyan-300/10 p-6 lg:col-span-2">
+                <p className="text-sm uppercase tracking-[0.2em] text-cyan-200">
+                  AI-Generated Research Program
+                </p>
+                <h2 className="mt-3 text-2xl font-semibold">
+                  {researchProgram(latestRun)?.strongest_research_direction}
+                </h2>
+                <p className="mt-2 rounded-lg border border-amber-300/30 bg-amber-300/10 p-3 text-xs text-amber-100">
+                  This direction is generated for research planning and requires validation before it
+                  is treated as evidence.
+                </p>
+                <p className="mt-3 text-sm text-slate-300">
+                  {researchProgram(latestRun)?.why_this_direction_wins}
+                </p>
+                <div className="mt-5 grid gap-4 md:grid-cols-3">
+                  <div className="rounded-xl bg-slate-950 p-4 text-sm">
+                    <p className="text-slate-400">First study</p>
+                    <p className="mt-2 text-slate-100">
+                      {researchProgram(latestRun)?.recommended_first_study}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-950 p-4 text-sm">
+                    <p className="text-slate-400">Minimum dataset</p>
+                    <p className="mt-2 text-slate-100">
+                      {researchProgram(latestRun)?.minimum_dataset_needed}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-950 p-4 text-sm">
+                    <p className="text-slate-400">Publication angle</p>
+                    <p className="mt-2 text-slate-100">
+                      {researchProgram(latestRun)?.possible_publication_angle}
+                    </p>
+                  </div>
+                </div>
+                <ol className="mt-5 space-y-2 text-sm text-cyan-100">
+                  {researchProgram(latestRun)?.next_3_steps.map((step, index) => (
+                    <li key={`${step}-${index}`}>
+                      {index + 1}. {step}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 lg:col-span-2">
               <h2 className="text-2xl font-semibold">Hypotheses</h2>
               {generatedHypotheses(latestRun).length ? (
@@ -314,22 +381,83 @@ export default function DiscoveryLabPage() {
                       className="rounded-xl bg-slate-950 p-4 text-sm"
                       key={`${hypothesis.hypothesis}-${index}`}
                     >
-                      <p className="font-medium text-slate-100">{hypothesis.hypothesis}</p>
-                      <p className="mt-1 text-xs text-amber-200">
-                        {hypothesis.hypothesis_type} · evidence: {hypothesis.evidence_strength}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="text-xs uppercase tracking-[0.2em] text-cyan-200">
+                            {hypothesis.short_title}
+                          </p>
+                          <p className="mt-2 font-medium text-slate-100">{hypothesis.hypothesis}</p>
+                        </div>
+                        <span className="rounded-full bg-amber-300/15 px-3 py-1 text-xs text-amber-100">
+                          {hypothesis.evidence_relationship}
+                        </span>
+                      </div>
+                      <p className="mt-3 text-xs text-slate-400">
+                        {hypothesis.what_makes_it_interesting}
                       </p>
                       <p className="mt-2 text-xs text-slate-400">
-                        Supporting sources:{" "}
-                        {hypothesis.supporting_source_ids.length
-                          ? hypothesis.supporting_source_ids.join(", ")
-                          : "none"}
+                        Novelty angle: {hypothesis.novelty_angle}
+                      </p>
+                      <div className="mt-4 grid gap-3 md:grid-cols-3">
+                        {[
+                          ["Novelty", hypothesis.novelty_score, hypothesis.novelty_reason],
+                          ["Impact", hypothesis.impact_score, hypothesis.impact_reason],
+                          ["Feasibility", hypothesis.feasibility_score, hypothesis.feasibility_reason],
+                        ].map(([label, score, reason]) => (
+                          <div className="rounded-lg border border-slate-800 bg-slate-900 p-3" key={label}>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-slate-300">{label}</span>
+                              <span className="text-cyan-200">{score}/5</span>
+                            </div>
+                            <div className="mt-2 h-1.5 rounded-full bg-slate-800">
+                              <div
+                                className="h-1.5 rounded-full bg-cyan-300"
+                                style={{ width: scoreWidth(score) }}
+                              />
+                            </div>
+                            <p className="mt-2 text-xs text-slate-500">{reason}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {hypothesis.supporting_source_ids.length ? (
+                          hypothesis.supporting_source_ids.map((sourceId) => (
+                            <span
+                              className="rounded-full border border-cyan-300/30 px-2.5 py-1 text-xs text-cyan-100"
+                              key={sourceId}
+                            >
+                              source {sourceId}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-400">
+                            no source IDs
+                          </span>
+                        )}
+                        {hypothesis.ai_reasoning_ids.map((reasoningId) => (
+                          <span
+                            className="rounded-full border border-amber-300/30 px-2.5 py-1 text-xs text-amber-100"
+                            key={reasoningId}
+                          >
+                            reasoning {reasoningId}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Evidence strength: {hypothesis.evidence_strength}. {hypothesis.evidence_reason}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Required data: {hypothesis.required_data.join(", ") || "not specified"}
                       </p>
                       <p className="mt-1 text-xs text-slate-400">
-                        AI reasoning:{" "}
-                        {hypothesis.ai_reasoning_ids.length
-                          ? hypothesis.ai_reasoning_ids.join(", ")
-                          : "none"}
+                        Confounders: {hypothesis.confounders.join(", ") || "not specified"}
                       </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Next experiment: {hypothesis.next_experiment}
+                      </p>
+                      <div className="mt-3 rounded-lg border border-rose-300/20 bg-rose-300/10 p-3 text-xs text-rose-100">
+                        Critic review: {hypothesis.critic_review}
+                      </div>
                       <p className="mt-2 text-xs text-slate-400">
                         Validation needed: {hypothesis.validation_needed}
                       </p>

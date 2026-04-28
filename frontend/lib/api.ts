@@ -122,14 +122,22 @@ export type AiGeneratedReasoning = {
 };
 
 export type GeneratedHypothesis = {
+  short_title: string;
   hypothesis: string;
   hypothesis_type: "evidence_supported" | "evidence_inspired" | "speculative_testable";
   why_it_matters: string;
   possible_mechanism: string;
+  what_makes_it_interesting: string;
+  novelty_angle: string;
+  evidence_relationship: "evidence_supported" | "evidence_inspired" | "speculative_testable";
   novelty_score: number | string;
+  novelty_reason: string;
   impact_score: number | string;
+  impact_reason: string;
   feasibility_score: number | string;
+  feasibility_reason: string;
   evidence_strength: string;
+  evidence_reason: string;
   supporting_source_ids: string[];
   ai_reasoning_ids: string[];
   required_data: string[];
@@ -145,12 +153,22 @@ export type MissingEvidenceGap = {
   suggested_search_or_data_needed: string;
 };
 
+export type ResearchProgram = {
+  strongest_research_direction: string;
+  why_this_direction_wins: string;
+  recommended_first_study: string;
+  minimum_dataset_needed: string;
+  possible_publication_angle: string;
+  next_3_steps: string[];
+};
+
 export type DiscoveryFinalOutput = {
   evidence_status: string;
   evidence_backed_claims: EvidenceBackedClaim[];
   ai_generated_reasoning: AiGeneratedReasoning[];
   generated_hypotheses: GeneratedHypothesis[];
   unsupported_or_missing_evidence: MissingEvidenceGap[];
+  research_program: ResearchProgram;
   sources_used: EvidenceSource[];
   tool_warnings: string[];
 };

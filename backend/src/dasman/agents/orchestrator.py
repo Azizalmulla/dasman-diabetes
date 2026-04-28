@@ -50,6 +50,7 @@ CLAIM_CONFIDENCE_VALUES = {"low", "medium", "high"}
 REASONING_TYPES = {"hypothesis", "mechanism", "cross_domain_link", "study_design", "critique"}
 SPECULATIVE_LEVELS = {"low", "medium", "high"}
 HYPOTHESIS_TYPES = {"evidence_supported", "evidence_inspired", "speculative_testable"}
+EVIDENCE_RELATIONSHIP_VALUES = HYPOTHESIS_TYPES
 
 
 @dataclass
@@ -389,7 +390,8 @@ def _normalize_discovery_output(
         evidence_items=evidence_items,
     )
     output["ai_generated_reasoning"] = _normalize_ai_generated_reasoning(
-        output.get("ai_generated_reasoning")
+        output.get("ai_generated_reasoning"),
+        creativity_level=creativity_level,
     )
     output["generated_hypotheses"] = _normalize_hypotheses(
         output.get("generated_hypotheses"),
@@ -398,6 +400,11 @@ def _normalize_discovery_output(
     )
     output["unsupported_or_missing_evidence"] = _normalize_missing_evidence(
         output.get("unsupported_or_missing_evidence")
+    )
+    output["research_program"] = _normalize_research_program(
+        output.get("research_program"),
+        hypotheses=output["generated_hypotheses"],
+        creativity_level=creativity_level,
     )
     output.setdefault("overall_limitations", [])
     output.setdefault("suggested_next_steps", [])
@@ -435,7 +442,11 @@ def _normalize_evidence_backed_claims(
     return [claim for claim in normalized if claim["claim"]]
 
 
-def _normalize_ai_generated_reasoning(reasoning_items: Any) -> list[dict[str, Any]]:
+def _normalize_ai_generated_reasoning(
+    reasoning_items: Any,
+    *,
+    creativity_level: str,
+) -> list[dict[str, Any]]:
     if not isinstance(reasoning_items, list):
         return []
     normalized: list[dict[str, Any]] = []
@@ -445,6 +456,11 @@ def _normalize_ai_generated_reasoning(reasoning_items: Any) -> list[dict[str, An
         idea = str(item.get("idea") or "").strip()
         if not idea:
             continue
+        speculative_level = _allowed_value(
+            item.get("speculative_level"),
+            allowed=SPECULATIVE_LEVELS,
+            fallback="medium",
+        )
         normalized.append(
             {
                 "id": str(item.get("id") or f"reasoning_{index}"),
@@ -454,10 +470,9 @@ def _normalize_ai_generated_reasoning(reasoning_items: Any) -> list[dict[str, An
                     allowed=REASONING_TYPES,
                     fallback="hypothesis",
                 ),
-                "speculative_level": _allowed_value(
-                    item.get("speculative_level"),
-                    allowed=SPECULATIVE_LEVELS,
-                    fallback="medium",
+                "speculative_level": _bounded_speculative_level(
+                    speculative_level,
+                    creativity_level=creativity_level,
                 ),
                 "why_it_is_plausible": str(item.get("why_it_is_plausible") or "").strip(),
                 "what_would_validate_it": str(item.get("what_would_validate_it") or "").strip(),
@@ -493,18 +508,41 @@ def _normalize_hypotheses(
         )
         if supporting_source_ids and hypothesis_type == "speculative_testable":
             hypothesis_type = "evidence_inspired"
-        if not supporting_source_ids and hypothesis_type == "evidence_supported":
+        if not supporting_source_ids and hypothesis_type != "speculative_testable":
             hypothesis_type = "speculative_testable"
+        evidence_relationship = _allowed_value(
+            hypothesis.get("evidence_relationship", hypothesis_type),
+            allowed=EVIDENCE_RELATIONSHIP_VALUES,
+            fallback=hypothesis_type,
+        )
+        if supporting_source_ids and evidence_relationship == "speculative_testable":
+            evidence_relationship = "evidence_inspired"
+        if not supporting_source_ids and evidence_relationship != "speculative_testable":
+            evidence_relationship = "speculative_testable"
         normalized.append(
             {
+                "short_title": str(
+                    hypothesis.get("short_title")
+                    or hypothesis.get("hypothesis")
+                    or "Untitled hypothesis"
+                ).strip()[:120],
                 "hypothesis": str(hypothesis.get("hypothesis") or "Untitled hypothesis").strip(),
                 "hypothesis_type": hypothesis_type,
                 "why_it_matters": str(hypothesis.get("why_it_matters") or "").strip(),
                 "possible_mechanism": str(hypothesis.get("possible_mechanism") or "").strip(),
+                "what_makes_it_interesting": str(
+                    hypothesis.get("what_makes_it_interesting") or ""
+                ).strip(),
+                "novelty_angle": str(hypothesis.get("novelty_angle") or "").strip(),
+                "evidence_relationship": evidence_relationship,
                 "novelty_score": hypothesis.get("novelty_score", ""),
+                "novelty_reason": str(hypothesis.get("novelty_reason") or "").strip(),
                 "impact_score": hypothesis.get("impact_score", ""),
+                "impact_reason": str(hypothesis.get("impact_reason") or "").strip(),
                 "feasibility_score": hypothesis.get("feasibility_score", ""),
+                "feasibility_reason": str(hypothesis.get("feasibility_reason") or "").strip(),
                 "evidence_strength": str(hypothesis.get("evidence_strength") or "weak").strip(),
+                "evidence_reason": str(hypothesis.get("evidence_reason") or "").strip(),
                 "supporting_source_ids": supporting_source_ids,
                 "ai_reasoning_ids": ai_reasoning_ids,
                 "required_data": _string_list(hypothesis.get("required_data")),
@@ -542,6 +580,61 @@ def _normalize_missing_evidence(items: Any) -> list[dict[str, Any]]:
     return normalized
 
 
+def _normalize_research_program(
+    value: Any,
+    *,
+    hypotheses: list[dict[str, Any]],
+    creativity_level: str,
+) -> dict[str, Any]:
+    program = value if isinstance(value, dict) else {}
+    strongest = str(program.get("strongest_research_direction") or "").strip()
+    if not strongest and hypotheses:
+        strongest = str(
+            hypotheses[0].get("short_title") or hypotheses[0].get("hypothesis") or ""
+        ).strip()
+    return {
+        "strongest_research_direction": strongest or "No strongest direction selected yet.",
+        "why_this_direction_wins": str(
+            program.get("why_this_direction_wins")
+            or "AI-generated prioritization based on hypothesis quality; requires validation."
+        ).strip(),
+        "recommended_first_study": str(
+            program.get("recommended_first_study")
+            or "A small feasibility study that can falsify the main hypothesis before scale-up."
+        ).strip(),
+        "minimum_dataset_needed": str(
+            program.get("minimum_dataset_needed")
+            or "Clearly defined diabetes phenotype, exposure variables, outcomes, and confounders."
+        ).strip(),
+        "possible_publication_angle": str(
+            program.get("possible_publication_angle")
+            or "A hypothesis-generating diabetes research direction with transparent limitations."
+        ).strip(),
+        "next_3_steps": _string_list(program.get("next_3_steps"))[:3]
+        or _default_next_steps(creativity_level),
+    }
+
+
+def _default_next_steps(creativity_level: str) -> list[str]:
+    if creativity_level == "conservative":
+        return [
+            "Verify the evidence-backed premise.",
+            "Define a practical retrospective or prospective study design.",
+            "Pre-register outcomes and confounder adjustment.",
+        ]
+    if creativity_level == "wild":
+        return [
+            "Pressure-test biological plausibility with a domain expert.",
+            "Identify the smallest dataset that could falsify the idea.",
+            "Run a feasibility scan before committing to a full study.",
+        ]
+    return [
+        "Prioritize the most testable hypothesis.",
+        "Map available variables and missing measurements.",
+        "Draft a first-pass study protocol.",
+    ]
+
+
 def _reasoning_ids(reasoning_items: list[dict[str, Any]]) -> set[str]:
     return {str(item["id"]) for item in reasoning_items if item.get("id")}
 
@@ -563,9 +656,34 @@ def _apply_critic_reviews(
             if isinstance(index, int) and 0 <= index < len(hypotheses) and isinstance(
                 hypotheses[index], dict
             ):
-                hypotheses[index]["critic_review"] = review.get("summary") or review
+                hypotheses[index]["critic_review"] = _format_critic_review(review)
     synthesis["critic_summary"] = critic.get("overall_critique", "")
     return synthesis
+
+
+def _format_critic_review(review: dict[str, Any]) -> str:
+    summary = str(review.get("summary") or "").strip()
+    challenge_parts = [
+        str(review.get("novelty_challenge") or "").strip(),
+        str(review.get("biological_plausibility_challenge") or "").strip(),
+        str(review.get("clinical_relevance_challenge") or "").strip(),
+    ]
+    named_risks = [
+        ("confounding", review.get("possible_confounders")),
+        ("reverse causality", review.get("reverse_causality_risks")),
+        ("measurement bias", review.get("measurement_bias_risks")),
+        ("population bias", review.get("population_bias_risks")),
+        ("sample size", review.get("sample_size_or_power_risks")),
+        ("data availability", review.get("data_availability_risks")),
+        ("overfitting", review.get("overfitting_risks")),
+    ]
+    risk_parts = [
+        f"{label}: {', '.join(_string_list(items))}"
+        for label, items in named_risks
+        if _string_list(items)
+    ]
+    parts = [summary, *challenge_parts, *risk_parts]
+    return " ".join(part for part in parts if part) or "Pending critic review."
 
 
 def _evidence_query(prompt: str, planner_output: dict[str, Any]) -> str:
@@ -676,6 +794,14 @@ def _allowed_value(value: Any, *, allowed: set[str], fallback: str) -> str:
     return candidate if candidate in allowed else fallback
 
 
+def _bounded_speculative_level(value: str, *, creativity_level: str) -> str:
+    if creativity_level == "conservative" and value == "high":
+        return "medium"
+    if creativity_level == "wild":
+        return value
+    return value
+
+
 def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -760,17 +886,25 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
         lines.extend(
             [
                 "",
-                f"#### {index}. {hypothesis.get('hypothesis', 'Untitled hypothesis')}",
+                f"#### {index}. {hypothesis.get('short_title', 'Untitled hypothesis')}",
+                f"- Hypothesis: {hypothesis.get('hypothesis', '')}",
                 f"- Type: {hypothesis.get('hypothesis_type', 'speculative_testable')}",
+                f"- Evidence relationship: {hypothesis.get('evidence_relationship', '')}",
                 f"- Why it matters: {hypothesis.get('why_it_matters', '')}",
                 f"- Possible mechanism: {hypothesis.get('possible_mechanism', '')}",
+                f"- What makes it interesting: {hypothesis.get('what_makes_it_interesting', '')}",
+                f"- Novelty angle: {hypothesis.get('novelty_angle', '')}",
                 (
                     "- Scores: "
                     f"novelty {hypothesis.get('novelty_score', '')}, "
                     f"impact {hypothesis.get('impact_score', '')}, "
                     f"feasibility {hypothesis.get('feasibility_score', '')}"
                 ),
+                f"- Novelty reason: {hypothesis.get('novelty_reason', '')}",
+                f"- Impact reason: {hypothesis.get('impact_reason', '')}",
+                f"- Feasibility reason: {hypothesis.get('feasibility_reason', '')}",
                 f"- Evidence strength: {hypothesis.get('evidence_strength', '')}",
+                f"- Evidence reason: {hypothesis.get('evidence_reason', '')}",
                 (
                     "- Supporting source IDs: "
                     f"{', '.join(map(str, hypothesis.get('supporting_source_ids', []))) or 'none'}"
@@ -791,6 +925,9 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
             "",
             "### Missing Evidence / Gaps",
             *_render_missing_evidence(output.get("unsupported_or_missing_evidence", [])),
+            "",
+            "### Strongest Research Direction",
+            *_render_research_program(output.get("research_program", {})),
             "",
             "### Sources Used",
             *_render_sources(output.get("sources_used", [])),
@@ -861,6 +998,24 @@ def _render_missing_evidence(items: Any) -> list[str]:
         if item.get("suggested_search_or_data_needed"):
             lines.append(f"  Needed: {item.get('suggested_search_or_data_needed')}")
     return lines or ["- No missing-evidence gaps were explicitly listed."]
+
+
+def _render_research_program(program: Any) -> list[str]:
+    if not isinstance(program, dict) or not program:
+        return ["- No research-program summary was produced."]
+    lines = [
+        "- Label: AI-generated research-program summary; requires validation.",
+        f"- Strongest direction: {program.get('strongest_research_direction', '')}",
+        f"- Why this wins: {program.get('why_this_direction_wins', '')}",
+        f"- Recommended first study: {program.get('recommended_first_study', '')}",
+        f"- Minimum dataset needed: {program.get('minimum_dataset_needed', '')}",
+        f"- Possible publication angle: {program.get('possible_publication_angle', '')}",
+    ]
+    next_steps = program.get("next_3_steps", [])
+    if isinstance(next_steps, list) and next_steps:
+        lines.append("- Next 3 steps:")
+        lines.extend(f"  {index}. {step}" for index, step in enumerate(next_steps, start=1))
+    return lines
 
 
 def _render_sources(sources: Any) -> list[str]:
