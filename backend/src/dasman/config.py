@@ -3,12 +3,21 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+WEAK_JWT_SECRETS = {
+    "",
+    "secret",
+    "password",
+    "change-me",
+    "change-me-in-production",
+}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "local"
     project_name: str = "Diabetes AI Scientist Workstation"
+    cors_origins: str = "http://localhost:3000"
 
     database_url: str = Field(
         default="postgresql+asyncpg://dasman:dasman@localhost:5432/dasman_diabetes"
@@ -19,6 +28,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     jwt_secret_key: str = "change-me-in-production"
+    jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
     jwt_refresh_token_expire_days: int = 30
 
@@ -30,6 +40,13 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     local_storage_root: str = "/app/storage"
+
+    def validate_runtime_security(self) -> None:
+        if self.app_env.lower() not in {"prod", "production"}:
+            return
+
+        if self.jwt_secret_key in WEAK_JWT_SECRETS or len(self.jwt_secret_key) < 32:
+            raise RuntimeError("JWT_SECRET_KEY must be a strong secret in production")
 
 
 @lru_cache
