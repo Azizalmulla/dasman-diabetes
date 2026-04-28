@@ -51,6 +51,12 @@ REASONING_TYPES = {"hypothesis", "mechanism", "cross_domain_link", "study_design
 SPECULATIVE_LEVELS = {"low", "medium", "high"}
 HYPOTHESIS_TYPES = {"evidence_supported", "evidence_inspired", "speculative_testable"}
 EVIDENCE_RELATIONSHIP_VALUES = HYPOTHESIS_TYPES
+NOVELTY_LEVELS = {"low", "moderate", "high", "very_high"}
+NOVELTY_LEVEL_ORDER = {"low": 1, "moderate": 2, "high": 3, "very_high": 4}
+SIMILARITY_TYPES = {"population", "exposure", "outcome", "method", "geography", "mechanism"}
+GCC_GAP_STATUSES = {"present", "absent", "unclear"}
+TRIAL_OVERLAP_STATUSES = {"none_found", "partial_overlap", "strong_overlap"}
+NOVELTY_RECOMMENDATIONS = {"pursue_as_is", "refine_before_pursuing", "likely_not_novel"}
 
 
 @dataclass
@@ -345,12 +351,18 @@ class DiscoveryLabOrchestrator:
         )
         return output
 
-    async def _record_final_step(self, agent_run: AgentRun, final_output: dict[str, Any]) -> None:
+    async def _record_final_step(
+        self,
+        agent_run: AgentRun,
+        final_output: dict[str, Any],
+        *,
+        ordinal: int = 7,
+    ) -> None:
         now = datetime.now(UTC)
         self.context.db.add(
             AgentStep(
                 agent_run_id=agent_run.id,
-                ordinal=7,
+                ordinal=ordinal,
                 agent_name="final_response",
                 input_json={"assembled_from_steps": True},
                 output_json=final_output,
@@ -361,6 +373,89 @@ class DiscoveryLabOrchestrator:
                 finished_at=now,
             )
         )
+
+
+class NoveltyRadarOrchestrator(DiscoveryLabOrchestrator):
+    async def run(self, agent_run: AgentRun, *, prompt: str, strictness_level: str) -> dict[str, Any]:
+        try:
+            planner_output = await self._run_llm_step(
+                agent_run,
+                ordinal=1,
+                agent_name="novelty_planner",
+                prompt_name="novelty_planner",
+                model=self.context.llm.models.router_planner,
+                user_payload={"idea": prompt, "strictness_level": strictness_level},
+            )
+            evidence_output = await self._run_evidence_step(
+                agent_run,
+                ordinal=2,
+                prompt=prompt,
+                planner_output=planner_output,
+            )
+            evidence_items = _evidence_items_from_output(evidence_output)
+            synthesis_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="novelty_synthesis",
+                prompt_name="novelty_synthesis",
+                model=self.context.llm.models.main,
+                user_payload={
+                    "idea": prompt,
+                    "strictness_level": strictness_level,
+                    "planner_output": planner_output,
+                    "external_evidence": evidence_output,
+                    "allowed_sources": evidence_output["sources"],
+                    "required_evidence_status": evidence_output["evidence_status"],
+                },
+            )
+            synthesis_output = _normalize_novelty_output(
+                synthesis_output,
+                idea=prompt,
+                planner_output=planner_output,
+                strictness_level=strictness_level,
+                evidence_status=evidence_output["evidence_status"],
+                evidence_items=evidence_items,
+            )
+            critic_output = await self._run_llm_step(
+                agent_run,
+                ordinal=4,
+                agent_name="novelty_critic",
+                prompt_name="novelty_critic",
+                model=self.context.llm.models.critic,
+                user_payload=synthesis_output,
+            )
+            final_output = _apply_novelty_critic(
+                synthesis_output,
+                critic_output,
+                evidence_items=evidence_items,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=5,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=evidence_items,
+            )
+            final_output["evidence_status"] = evidence_output["evidence_status"]
+            final_output["sources_used"] = evidence_output["sources"]
+            final_output["tool_warnings"] = evidence_output["tool_warnings"]
+            final_output.setdefault("overall_limitations", []).append(
+                _evidence_limitation_for_status(evidence_output["evidence_status"])
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=6)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
 
 
 def _loads_json_object(content: str) -> dict[str, Any]:
@@ -686,8 +781,290 @@ def _format_critic_review(review: dict[str, Any]) -> str:
     return " ".join(part for part in parts if part) or "Pending critic review."
 
 
+def _normalize_novelty_output(
+    output: dict[str, Any],
+    *,
+    idea: str,
+    planner_output: dict[str, Any],
+    strictness_level: str,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    output.setdefault("idea_interpretation", planner_output.get("idea_interpretation") or idea)
+    output["strictness_level"] = strictness_level
+    output["evidence_status"] = evidence_status
+    output.pop("sources_used", None)
+    output["extracted_concepts"] = _normalize_extracted_concepts(
+        output.get("extracted_concepts") or planner_output.get("extracted_concepts")
+    )
+    output["novelty_score"] = _normalize_novelty_score(
+        output.get("novelty_score"),
+        evidence_status=evidence_status,
+        evidence_items=evidence_items,
+    )
+    output["novelty_level"] = _normalize_novelty_level(
+        output.get("novelty_level"),
+        evidence_status=evidence_status,
+        evidence_items=evidence_items,
+    )
+    output["novelty_reason"] = _novelty_reason_with_uncertainty(
+        str(output.get("novelty_reason") or "").strip(),
+        evidence_status=evidence_status,
+        evidence_items=evidence_items,
+    )
+    output["similar_existing_work"] = _normalize_similar_existing_work(
+        output.get("similar_existing_work"),
+        evidence_items=evidence_items,
+    )
+    output["underexplored_gaps"] = _normalize_underexplored_gaps(
+        output.get("underexplored_gaps"),
+        evidence_items=evidence_items,
+    )
+    output["gcc_kuwait_gap"] = _normalize_gcc_kuwait_gap(
+        output.get("gcc_kuwait_gap"),
+        evidence_items=evidence_items,
+    )
+    output["clinical_trials_overlap"] = _normalize_clinical_trials_overlap(
+        output.get("clinical_trials_overlap"),
+        evidence_items=evidence_items,
+    )
+    output["suggested_novel_angles"] = _normalize_suggested_novel_angles(
+        output.get("suggested_novel_angles")
+    )
+    output["final_recommendation"] = _normalize_final_recommendation(
+        output.get("final_recommendation"),
+        evidence_status=evidence_status,
+        evidence_items=evidence_items,
+    )
+    output.setdefault("overall_limitations", [])
+    return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
+
+
+def _normalize_extracted_concepts(value: Any) -> dict[str, str]:
+    concepts = value if isinstance(value, dict) else {}
+    return {
+        "population": str(concepts.get("population") or "").strip(),
+        "exposure_or_intervention": str(
+            concepts.get("exposure_or_intervention") or ""
+        ).strip(),
+        "outcome": str(concepts.get("outcome") or "").strip(),
+        "disease_area": str(concepts.get("disease_area") or "").strip(),
+        "data_modality": str(concepts.get("data_modality") or "").strip(),
+        "geography": str(concepts.get("geography") or "").strip(),
+    }
+
+
+def _normalize_novelty_level(
+    value: Any,
+    *,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> str:
+    level = _allowed_value(value, allowed=NOVELTY_LEVELS, fallback="moderate")
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        return "moderate" if NOVELTY_LEVEL_ORDER[level] > NOVELTY_LEVEL_ORDER["moderate"] else level
+    return level
+
+
+def _normalize_novelty_score(
+    value: Any,
+    *,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> int:
+    score = _bounded_score(value, fallback=2)
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        return min(score, 3)
+    return score
+
+
+def _novelty_reason_with_uncertainty(
+    reason: str,
+    *,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> str:
+    if evidence_items and evidence_status != "no_external_evidence_found":
+        return reason
+    uncertainty = "No useful external evidence was returned, so novelty is uncertain."
+    return f"{reason} {uncertainty}".strip() if reason else uncertainty
+
+
+def _normalize_similar_existing_work(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
+        summary = str(item.get("summary") or "").strip()
+        if not summary or not source_ids:
+            continue
+        normalized.append(
+            {
+                "summary": summary,
+                "source_ids": source_ids,
+                "similarity_type": _allowed_value(
+                    item.get("similarity_type"),
+                    allowed=SIMILARITY_TYPES,
+                    fallback="method",
+                ),
+            }
+        )
+    return normalized
+
+
+def _normalize_underexplored_gaps(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        gap = str(item.get("gap") or "").strip()
+        if not gap:
+            continue
+        normalized.append(
+            {
+                "gap": gap,
+                "why_it_matters": str(item.get("why_it_matters") or "").strip(),
+                "source_ids": _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items),
+            }
+        )
+    return normalized
+
+
+def _normalize_gcc_kuwait_gap(
+    value: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    gap = value if isinstance(value, dict) else {}
+    source_ids = _validated_source_ids(gap.get("source_ids"), evidence_items=evidence_items)
+    status = _allowed_value(gap.get("status"), allowed=GCC_GAP_STATUSES, fallback="unclear")
+    if not source_ids and status != "unclear":
+        status = "unclear"
+    explanation = str(gap.get("explanation") or "").strip()
+    if status == "unclear" and not source_ids:
+        explanation = "GCC/Kuwait novelty gap is unclear from the current returned evidence."
+    elif not explanation:
+        explanation = "Regional novelty is uncertain without returned source evidence."
+    return {"status": status, "explanation": explanation, "source_ids": source_ids}
+
+
+def _normalize_clinical_trials_overlap(
+    value: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    overlap = value if isinstance(value, dict) else {}
+    matching_ids = _validated_source_ids(
+        overlap.get("matching_trial_source_ids"),
+        evidence_items=_clinical_trial_items(evidence_items),
+    )
+    status = _allowed_value(
+        overlap.get("status"),
+        allowed=TRIAL_OVERLAP_STATUSES,
+        fallback="none_found",
+    )
+    if not matching_ids:
+        status = "none_found"
+        explanation = "No source-linked ClinicalTrials.gov overlap was found in the current search."
+    else:
+        explanation = str(overlap.get("explanation") or "").strip()
+    return {
+        "status": status,
+        "matching_trial_source_ids": matching_ids,
+        "explanation": explanation
+        or "Source-linked ClinicalTrials.gov overlap was found in the current search.",
+    }
+
+
+def _normalize_suggested_novel_angles(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        modified_idea = str(item.get("modified_idea") or "").strip()
+        if not modified_idea:
+            continue
+        normalized.append(
+            {
+                "modified_idea": modified_idea,
+                "why_more_novel": str(item.get("why_more_novel") or "").strip(),
+                "validation_needed": str(item.get("validation_needed") or "").strip(),
+            }
+        )
+    return normalized
+
+
+def _normalize_final_recommendation(
+    value: Any,
+    *,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, str]:
+    recommendation = value if isinstance(value, dict) else {}
+    selected = _allowed_value(
+        recommendation.get("recommendation"),
+        allowed=NOVELTY_RECOMMENDATIONS,
+        fallback="refine_before_pursuing",
+    )
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        selected = "refine_before_pursuing"
+    reason = str(recommendation.get("reason") or "").strip()
+    if not reason:
+        reason = "Novelty assessment requires source-linked comparison and further validation."
+    return {"recommendation": selected, "reason": reason}
+
+
+def _clinical_trial_items(evidence_items: list[ExternalEvidenceItem]) -> list[ExternalEvidenceItem]:
+    return [item for item in evidence_items if item.source_type == "clinical_trials"]
+
+
+def _bounded_score(value: Any, *, fallback: int) -> int:
+    try:
+        score = int(value)
+    except (TypeError, ValueError):
+        score = fallback
+    return max(1, min(5, score))
+
+
+def _apply_novelty_critic(
+    synthesis: dict[str, Any],
+    critic: dict[str, Any],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    critic = _sanitize_unapproved_source_claims(critic, evidence_items=evidence_items)
+    synthesis["critic_review"] = {
+        "overall_critique": str(critic.get("overall_critique") or "").strip(),
+        "novelty_overclaim_risks": _string_list(critic.get("novelty_overclaim_risks")),
+        "missing_comparisons": _string_list(critic.get("missing_comparisons")),
+        "regional_gap_uncertainties": _string_list(critic.get("regional_gap_uncertainties")),
+        "trial_overlap_uncertainties": _string_list(critic.get("trial_overlap_uncertainties")),
+        "recommended_revision": str(critic.get("recommended_revision") or "").strip(),
+    }
+    return synthesis
+
+
 def _evidence_query(prompt: str, planner_output: dict[str, Any]) -> str:
-    queries = planner_output.get("evidence_queries") or planner_output.get("stub_evidence_queries")
+    queries = []
+    for key in ("evidence_queries", "trial_queries", "stub_evidence_queries"):
+        value = planner_output.get(key)
+        if isinstance(value, list):
+            queries.extend(value)
     if isinstance(queries, list) and queries:
         normalized_queries = [str(query).strip() for query in queries if str(query).strip()]
         if normalized_queries:
@@ -943,6 +1320,170 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def render_novelty_markdown(output: dict[str, Any]) -> str:
+    evidence_status = output.get("evidence_status", "unknown")
+    recommendation = output.get("final_recommendation", {})
+    lines = [
+        "## Novelty Radar Result",
+        "",
+        f"**Evidence status:** {evidence_status}",
+        f"**Novelty mode:** {_novelty_mode_label(str(output.get('strictness_level') or ''))}",
+        "",
+        f"**Idea interpretation:** {output.get('idea_interpretation', '')}",
+        "",
+        "### Extracted Concepts",
+        *_render_concepts(output.get("extracted_concepts", {})),
+        "",
+        "### Novelty Assessment",
+        f"- Score: {output.get('novelty_score', '')}/5",
+        f"- Level: {output.get('novelty_level', '')}",
+        f"- Reason: {output.get('novelty_reason', '')}",
+        "",
+        "### Similar Existing Work",
+        *_render_similar_work(output.get("similar_existing_work", [])),
+        "",
+        "### Underexplored Gaps",
+        *_render_novelty_gaps(output.get("underexplored_gaps", [])),
+        "",
+        "### GCC / Kuwait Gap",
+        *_render_gcc_gap(output.get("gcc_kuwait_gap", {})),
+        "",
+        "### Clinical Trials Overlap",
+        *_render_trial_overlap(output.get("clinical_trials_overlap", {})),
+        "",
+        "### Suggested Novel Angles",
+        *_render_suggested_angles(output.get("suggested_novel_angles", [])),
+        "",
+        "### Final Recommendation",
+        f"- Recommendation: {recommendation.get('recommendation', '')}",
+        f"- Reason: {recommendation.get('reason', '')}",
+        "",
+        "### Critic Review",
+        *_render_novelty_critic(output.get("critic_review", {})),
+        "",
+        "### Sources Used",
+        *_render_sources(output.get("sources_used", [])),
+        "",
+        "### Tool Warnings",
+        *_render_tool_warnings(output.get("tool_warnings", []), evidence_status=evidence_status),
+        "",
+        "### Overall Limitations",
+        *[f"- {item}" for item in output.get("overall_limitations", [])],
+    ]
+    return "\n".join(lines)
+
+
+def _novelty_mode_label(value: str) -> str:
+    labels = {
+        "conservative": "Strict novelty check",
+        "balanced": "Balanced",
+        "wild": "Creative refinement",
+    }
+    return labels.get(value, value)
+
+
+def _render_concepts(concepts: Any) -> list[str]:
+    if not isinstance(concepts, dict) or not concepts:
+        return ["- No concepts were extracted."]
+    labels = [
+        ("Population", "population"),
+        ("Exposure/intervention", "exposure_or_intervention"),
+        ("Outcome", "outcome"),
+        ("Disease area", "disease_area"),
+        ("Data modality", "data_modality"),
+        ("Geography", "geography"),
+    ]
+    return [f"- {label}: {concepts.get(key, '')}" for label, key in labels]
+
+
+def _render_similar_work(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No source-linked similar work was identified from returned evidence."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('summary', '')} "
+            f"(similarity: {item.get('similarity_type', '')}; "
+            f"source_ids: {', '.join(map(str, item.get('source_ids', [])))})"
+        )
+    return lines or ["- No source-linked similar work was identified from returned evidence."]
+
+
+def _render_novelty_gaps(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No underexplored gaps were explicitly identified."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        source_ids = ", ".join(map(str, item.get("source_ids", []))) or "none"
+        lines.append(f"- {item.get('gap', '')} (source_ids: {source_ids})")
+        if item.get("why_it_matters"):
+            lines.append(f"  Why it matters: {item.get('why_it_matters')}")
+    return lines or ["- No underexplored gaps were explicitly identified."]
+
+
+def _render_gcc_gap(gap: Any) -> list[str]:
+    if not isinstance(gap, dict) or not gap:
+        return ["- GCC/Kuwait gap status: unclear"]
+    return [
+        f"- Status: {gap.get('status', 'unclear')}",
+        f"- Explanation: {gap.get('explanation', '')}",
+        f"- Source IDs: {', '.join(map(str, gap.get('source_ids', []))) or 'none'}",
+    ]
+
+
+def _render_trial_overlap(overlap: Any) -> list[str]:
+    if not isinstance(overlap, dict) or not overlap:
+        return ["- Clinical trial overlap: none_found"]
+    return [
+        f"- Status: {overlap.get('status', 'none_found')}",
+        (
+            "- Matching ClinicalTrials.gov source IDs: "
+            f"{', '.join(map(str, overlap.get('matching_trial_source_ids', []))) or 'none'}"
+        ),
+        f"- Explanation: {overlap.get('explanation', '')}",
+    ]
+
+
+def _render_suggested_angles(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No modified novel angles were suggested."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.extend(
+            [
+                f"- Modified idea: {item.get('modified_idea', '')}",
+                f"  Why more novel: {item.get('why_more_novel', '')}",
+                f"  Validation needed: {item.get('validation_needed', '')}",
+            ]
+        )
+    return lines or ["- No modified novel angles were suggested."]
+
+
+def _render_novelty_critic(critic: Any) -> list[str]:
+    if not isinstance(critic, dict) or not critic:
+        return ["- No critic review was produced."]
+    lines = [f"- Overall critique: {critic.get('overall_critique', '')}"]
+    for key, label in [
+        ("novelty_overclaim_risks", "Overclaim risks"),
+        ("missing_comparisons", "Missing comparisons"),
+        ("regional_gap_uncertainties", "Regional gap uncertainties"),
+        ("trial_overlap_uncertainties", "Trial overlap uncertainties"),
+    ]:
+        values = critic.get(key, [])
+        if isinstance(values, list) and values:
+            lines.append(f"- {label}: {', '.join(map(str, values))}")
+    if critic.get("recommended_revision"):
+        lines.append(f"- Recommended revision: {critic.get('recommended_revision')}")
+    return lines
 
 
 def _render_evidence_backed_claims(claims: Any) -> list[str]:

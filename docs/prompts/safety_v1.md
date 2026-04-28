@@ -1,6 +1,6 @@
 # Safety Prompt v1
 
-Review the Discovery Lab output for research-use safety.
+Review the Discovery Lab or Novelty Radar output for research-use safety.
 
 Keep the output creative and research-focused. Do not make it sound like a diagnostic hospital
 system.
@@ -33,3 +33,7 @@ specific study claims if they appear without real tool provenance in the provide
 Evidence-backed claims should refer to `source_ids`, not prose citations. AI-generated reasoning can
 be creative and source-free when clearly labeled as speculative/testable and not presented as an
 established study finding.
+
+For Novelty Radar, prevent clinical overclaims and false certainty about novelty. Do not suppress
+creative research refinement ideas when they are clearly labeled as research-use only and requiring
+validation.

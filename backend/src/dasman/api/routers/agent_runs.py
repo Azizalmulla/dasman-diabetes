@@ -10,7 +10,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.api.deps import get_current_user
-from dasman.agents.orchestrator import AgentContext, DiscoveryLabOrchestrator, render_discovery_markdown
+from dasman.agents.orchestrator import (
+    AgentContext,
+    DiscoveryLabOrchestrator,
+    NoveltyRadarOrchestrator,
+    render_discovery_markdown,
+    render_novelty_markdown,
+)
 from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
@@ -157,11 +163,24 @@ async def create_agent_run(
 ) -> AgentRunResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
-    if payload.mode != AgentRunMode.DISCOVERY_LAB:
+    if payload.mode not in {AgentRunMode.DISCOVERY_LAB, AgentRunMode.NOVELTY_RADAR}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only Discovery Lab runs are supported in Phase 2C",
+            detail="Only Discovery Lab and Novelty Radar runs are supported in Phase 2D",
         )
+    workflow = (
+        "novelty_radar" if payload.mode == AgentRunMode.NOVELTY_RADAR else "discovery_lab"
+    )
+    model_profile = (
+        "novelty_radar_phase_2d"
+        if payload.mode == AgentRunMode.NOVELTY_RADAR
+        else "discovery_lab_phase_2c"
+    )
+    notice = (
+        "Phase 2D Novelty Radar evidence-linked novelty assessment."
+        if payload.mode == AgentRunMode.NOVELTY_RADAR
+        else "Phase 2C creative Discovery Lab intelligence foundation."
+    )
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -171,13 +190,13 @@ async def create_agent_run(
         creativity_level=payload.creativity_level,
         input_json={
             "prompt": payload.prompt,
-            "workflow": "discovery_lab",
+            "workflow": workflow,
             "evidence_status": "pending",
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
-            "notice": "Phase 2C creative Discovery Lab intelligence foundation.",
+            "notice": notice,
         },
         status=RunStatus.RUNNING,
-        model_profile="discovery_lab_phase_2c",
+        model_profile=model_profile,
         model_used=None,
         input_tokens=0,
         output_tokens=0,
@@ -223,39 +242,55 @@ async def create_agent_run(
         },
         request=request,
     )
+    workflow_audit_prefix = "novelty" if payload.mode == AgentRunMode.NOVELTY_RADAR else "discovery_lab"
     await write_audit_log(
         db,
-        action="discovery_lab.run.create",
+        action=f"{workflow_audit_prefix}.run.create",
         actor_kind="user",
         actor_user_id=current_user.id,
         entity_type="agent_run",
         entity_id=agent_run.id,
-        metadata={"workspace_id": str(workspace_id), "creativity_level": payload.creativity_level.value},
+        metadata={
+            "workspace_id": str(workspace_id),
+            "mode_setting": payload.creativity_level.value,
+        },
         request=request,
     )
 
-    orchestrator = DiscoveryLabOrchestrator(
-        AgentContext(
-            db=db,
-            workspace=workspace,
-            user=current_user,
-            llm=llm_registry,
-            prompts=prompt_registry,
-            settings=settings,
-            evidence_toolset=evidence_toolset,
-        )
+    context = AgentContext(
+        db=db,
+        workspace=workspace,
+        user=current_user,
+        llm=llm_registry,
+        prompts=prompt_registry,
+        settings=settings,
+        evidence_toolset=evidence_toolset,
+    )
+    orchestrator = (
+        NoveltyRadarOrchestrator(context)
+        if payload.mode == AgentRunMode.NOVELTY_RADAR
+        else DiscoveryLabOrchestrator(context)
     )
     try:
-        final_output = await orchestrator.run(
-            agent_run,
-            prompt=payload.prompt,
-            creativity_level=payload.creativity_level.value,
-        )
+        if payload.mode == AgentRunMode.NOVELTY_RADAR:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                strictness_level=payload.creativity_level.value,
+            )
+            content_md = render_novelty_markdown(final_output)
+        else:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                creativity_level=payload.creativity_level.value,
+            )
+            content_md = render_discovery_markdown(final_output)
         assistant_message = Message(
             workspace_id=workspace_id,
             author_id=None,
             role=MessageRole.ASSISTANT,
-            content_md=render_discovery_markdown(final_output),
+            content_md=content_md,
             agent_run_id=agent_run.id,
         )
         db.add(assistant_message)
@@ -267,12 +302,12 @@ async def create_agent_run(
             actor_user_id=current_user.id,
             entity_type="agent_run",
             entity_id=agent_run.id,
-            metadata={"workspace_id": str(workspace_id), "workflow": "discovery_lab"},
+            metadata={"workspace_id": str(workspace_id), "workflow": workflow},
             request=request,
         )
         await write_audit_log(
             db,
-            action="discovery_lab.run.complete",
+            action=f"{workflow_audit_prefix}.run.complete",
             actor_kind="system",
             actor_user_id=current_user.id,
             entity_type="agent_run",
@@ -291,12 +326,12 @@ async def create_agent_run(
             actor_user_id=current_user.id,
             entity_type="agent_run",
             entity_id=agent_run.id,
-            metadata={"workspace_id": str(workspace_id), "workflow": "discovery_lab"},
+            metadata={"workspace_id": str(workspace_id), "workflow": workflow},
             request=request,
         )
         await write_audit_log(
             db,
-            action="discovery_lab.run.fail",
+            action=f"{workflow_audit_prefix}.run.fail",
             actor_kind="system",
             actor_user_id=current_user.id,
             entity_type="agent_run",

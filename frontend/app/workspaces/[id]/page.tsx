@@ -6,13 +6,25 @@ import { useParams, useRouter } from "next/navigation";
 import { Message, Workspace, apiRequest, clearAuth, getAccessToken } from "@/lib/api";
 
 const moduleCards = [
-  { name: "Discovery Lab", href: "discovery-lab", enabled: true },
-  { name: "Literature Intelligence", href: "#", enabled: false },
-  { name: "Novelty Radar", href: "#", enabled: false },
-  { name: "Dataset Explorer", href: "#", enabled: false },
-  { name: "Imaging Assistant", href: "#", enabled: false },
-  { name: "Experiment Designer", href: "#", enabled: false },
-  { name: "Report Builder", href: "#", enabled: false },
+  {
+    name: "Discovery Lab",
+    href: "discovery-lab",
+    enabled: true,
+    description: "Creative hypothesis generation with source-linked external evidence.",
+    cta: "Open Discovery Lab",
+  },
+  { name: "Literature Intelligence", href: "#", enabled: false, description: "", cta: "" },
+  {
+    name: "Novelty Radar",
+    href: "novelty",
+    enabled: true,
+    description: "Assess whether an idea is common, partially studied, or underexplored.",
+    cta: "Open Novelty Radar",
+  },
+  { name: "Dataset Explorer", href: "#", enabled: false, description: "", cta: "" },
+  { name: "Imaging Assistant", href: "#", enabled: false, description: "", cta: "" },
+  { name: "Experiment Designer", href: "#", enabled: false, description: "", cta: "" },
+  { name: "Report Builder", href: "#", enabled: false, description: "", cta: "" },
 ];
 
 function visibilityLabel(visibility: Workspace["visibility"]) {
@@ -132,12 +144,12 @@ export default function WorkspaceDetailPage() {
               <h2 className="mt-3 text-2xl font-semibold">{module.name}</h2>
               <p className="mt-3 text-sm text-slate-400">
                 {module.enabled
-                  ? "Discovery Lab is available with external evidence tools when enabled."
+                  ? module.description
                   : "UI placeholder. No agent, GPT, retrieval, or external tool behavior is implemented."}
               </p>
               {module.enabled ? (
                 <a className="mt-5 inline-block text-cyan-200" href={`/workspaces/${params.id}/${module.href}`}>
-                  Open Discovery Lab
+                  {module.cta}
                 </a>
               ) : null}
             </article>

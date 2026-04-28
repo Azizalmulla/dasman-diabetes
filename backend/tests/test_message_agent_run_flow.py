@@ -11,6 +11,7 @@ from dasman.api.routers.agent_runs import get_llm_registry, get_prompt_registry
 from dasman.config import Settings
 from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
+from dasman.db.models.audit import AuditLog
 from dasman.db.models.agent import AgentStep, ToolCall
 from dasman.db.models.content import Message
 from dasman.db.models.enums import MessageRole, WorkspaceMemberRole
@@ -42,6 +43,60 @@ class FakeLLMProvider:
         system_prompt = messages[0].content
         if "Router Prompt" in system_prompt:
             content = '{"workflow":"discovery_lab","research_goal":"interpreted","reason":"test"}'
+        elif "Novelty Planner Prompt" in system_prompt:
+            content = """
+            {
+              "idea_interpretation": "interpreted novelty idea",
+              "extracted_concepts": {
+                "population": "adults with diabetes",
+                "exposure_or_intervention": "CGM variability",
+                "outcome": "microvascular risk",
+                "disease_area": "diabetes complications",
+                "data_modality": "wearables",
+                "geography": "GCC"
+              },
+              "evidence_queries": ["CGM variability diabetes novelty"],
+              "trial_queries": ["CGM variability diabetes trial"]
+            }
+            """
+        elif "Novelty Synthesis Prompt" in system_prompt:
+            content = """
+            {
+              "idea_interpretation": "interpreted novelty idea",
+              "novelty_score": 4,
+              "novelty_level": "high",
+              "novelty_reason": "No source-linked similar work was returned.",
+              "similar_existing_work": [],
+              "underexplored_gaps": [
+                {
+                  "gap": "Regional validation remains uncertain.",
+                  "why_it_matters": "GCC context may affect generalizability.",
+                  "source_ids": []
+                }
+              ],
+              "gcc_kuwait_gap": {
+                "status": "unclear",
+                "explanation": "No source-linked GCC/Kuwait evidence was returned.",
+                "source_ids": []
+              },
+              "clinical_trials_overlap": {
+                "status": "none_found",
+                "matching_trial_source_ids": [],
+                "explanation": "No source-linked trial overlap was returned."
+              },
+              "suggested_novel_angles": [
+                {
+                  "modified_idea": "Focus on GCC-specific CGM variability patterns.",
+                  "why_more_novel": "Adds regional context.",
+                  "validation_needed": "Prospective validation."
+                }
+              ],
+              "final_recommendation": {
+                "recommendation": "refine_before_pursuing",
+                "reason": "Refine because evidence is stubbed."
+              }
+            }
+            """
         elif "Planner Prompt" in system_prompt:
             content = '{"plan":["route","synthesize"],"key_domains":["HbA1c"],"stub_evidence_queries":["HbA1c"]}'
         elif "Discovery Synthesis Prompt" in system_prompt:
@@ -368,6 +423,148 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
             MessageRole.USER,
             MessageRole.ASSISTANT,
         ]
+
+
+@pytest.mark.asyncio
+async def test_novelty_radar_requires_workspace_access_and_emits_audit_events(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    await register_user(client, email="admin@example.com")
+    owner = await register_user(client, email="owner@example.com")
+    other = await register_user(client, email="other@example.com")
+    workspace = await create_workspace(client, owner, name="Novelty Access")
+
+    no_access = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(other),
+        json={
+            "mode": "novelty_radar",
+            "creativity_level": "balanced",
+            "prompt": "Is this CGM variability idea novel?",
+        },
+    )
+    assert no_access.status_code == 403
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(owner),
+        json={
+            "mode": "novelty_radar",
+            "creativity_level": "balanced",
+            "prompt": "Is this CGM variability idea novel?",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    agent_run = response.json()["agent_run"]
+    assert agent_run["status"] == "completed"
+    assert agent_run["mode"] == "novelty_radar"
+    assert agent_run["model_profile"] == "novelty_radar_phase_2d"
+    assert [step["agent_name"] for step in agent_run["steps"]] == [
+        "novelty_planner",
+        "stub_evidence",
+        "novelty_synthesis",
+        "novelty_critic",
+        "safety",
+        "final_response",
+    ]
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run["id"]),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Novelty Radar Result" in final_message.content_md
+
+        audit_result = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+        )
+        action_names = list(audit_result.scalars())
+        assert "novelty.run.create" in action_names
+        assert "novelty.run.complete" in action_names
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_run_novelty_radar(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    viewer = await register_user(client, email="viewer@example.com")
+    workspace = await create_workspace(client, admin, name="Novelty Viewer")
+
+    async with sessionmaker_fixture() as session:
+        viewer_user = (
+            await session.execute(select(User).where(User.email == "viewer@example.com"))
+        ).scalar_one()
+        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
+        session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
+        session.add(
+            WorkspaceMember(
+                workspace_id=UUID(workspace["id"]),
+                user_id=viewer_user.id,
+                role=WorkspaceMemberRole.VIEWER,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(viewer),
+        json={
+            "mode": "novelty_radar",
+            "creativity_level": "balanced",
+            "prompt": "Viewer should not run novelty checks.",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_novelty_radar_failure_emits_fail_audit_event(
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    settings = Settings(app_env="test", jwt_secret_key="test-secret-key-that-is-long-enough")
+    app = create_app(settings)
+
+    async def override_get_db_session() -> AsyncIterator:
+        async with sessionmaker_fixture() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        admin = await register_user(client, email="admin@example.com")
+        workspace = await create_workspace(client, admin, name="Failing Novelty")
+        response = await client.post(
+            f"/api/workspaces/{workspace['id']}/agent-runs",
+            headers=auth_headers(admin),
+            json={
+                "mode": "novelty_radar",
+                "creativity_level": "balanced",
+                "prompt": "fail novelty please",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        agent_run = response.json()["agent_run"]
+        assert agent_run["status"] == "failed"
+
+        async with sessionmaker_fixture() as session:
+            audit_result = await session.execute(
+                select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+            )
+            action_names = list(audit_result.scalars())
+            assert "novelty.run.create" in action_names
+            assert "novelty.run.fail" in action_names
 
 
 @pytest.mark.asyncio

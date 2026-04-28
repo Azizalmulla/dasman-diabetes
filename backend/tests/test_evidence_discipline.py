@@ -8,7 +8,9 @@ from dasman.agents.orchestrator import (
     DiscoveryLabOrchestrator,
     _evidence_output,
     _normalize_discovery_output,
+    _normalize_novelty_output,
     render_discovery_markdown,
+    render_novelty_markdown,
 )
 from dasman.config import Settings
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
@@ -371,6 +373,158 @@ def test_phase_2c_hypothesis_fields_and_research_program_are_preserved() -> None
         "Audit data availability",
         "Run pilot model",
     ]
+
+
+def test_novelty_output_validates_source_ids_and_scrubs_fake_citations() -> None:
+    paper_source = ExternalEvidenceItem(
+        source_type="semantic_scholar",
+        source_name="Semantic Scholar",
+        title="Related paper",
+        external_id="paper-1",
+        retrieved_at=datetime.now(UTC),
+    )
+    trial_source = ExternalEvidenceItem(
+        source_type="clinical_trials",
+        source_name="ClinicalTrials.gov",
+        title="Related trial",
+        external_id="NCT12345678",
+        retrieved_at=datetime.now(UTC),
+    )
+    pubmed_source = ExternalEvidenceItem(
+        source_type="pubmed",
+        source_name="PubMed",
+        title="Regional paper",
+        external_id="12345",
+        retrieved_at=datetime.now(UTC),
+    )
+
+    normalized = _normalize_novelty_output(
+        {
+            "novelty_score": 4,
+            "novelty_level": "high",
+            "novelty_reason": "Similar to PMID: 999999 and https://fake.example.",
+            "similar_existing_work": [
+                {
+                    "summary": "A valid similar method exists.",
+                    "source_ids": ["semantic_scholar:paper-1", "semantic_scholar:fake"],
+                    "similarity_type": "method",
+                },
+                {
+                    "summary": "Invalid similar work should drop.",
+                    "source_ids": ["pubmed:999999"],
+                    "similarity_type": "population",
+                },
+            ],
+            "underexplored_gaps": [
+                {
+                    "gap": "GCC-specific validation is thin.",
+                    "why_it_matters": "Population context may matter.",
+                    "source_ids": ["pubmed:12345", "pubmed:999999"],
+                }
+            ],
+            "gcc_kuwait_gap": {
+                "status": "present",
+                "explanation": "A regional gap is plausible.",
+                "source_ids": ["pubmed:12345"],
+            },
+            "clinical_trials_overlap": {
+                "status": "strong_overlap",
+                "matching_trial_source_ids": ["clinical_trials:NCT12345678", "pubmed:12345"],
+                "explanation": "Trial overlap found.",
+            },
+            "final_recommendation": {"recommendation": "refine_before_pursuing", "reason": "Refine."},
+        },
+        idea="diabetes novelty idea",
+        planner_output={},
+        strictness_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[paper_source, trial_source, pubmed_source],
+    )
+
+    rendered = render_novelty_markdown(
+        {**normalized, "sources_used": [paper_source.to_dict(), trial_source.to_dict()]}
+    )
+    assert normalized["similar_existing_work"][0]["source_ids"] == ["semantic_scholar:paper-1"]
+    assert len(normalized["similar_existing_work"]) == 1
+    assert normalized["underexplored_gaps"][0]["source_ids"] == ["pubmed:12345"]
+    assert normalized["clinical_trials_overlap"]["matching_trial_source_ids"] == [
+        "clinical_trials:NCT12345678"
+    ]
+    assert "pubmed:999999" not in rendered
+    assert "PMID: 999999" not in rendered
+    assert "https://fake.example" not in rendered
+    assert "Invalid similar work should drop" not in rendered
+
+
+def test_novelty_no_evidence_found_returns_uncertainty_not_fake_novelty() -> None:
+    normalized = _normalize_novelty_output(
+        {
+            "novelty_score": 5,
+            "novelty_level": "very_high",
+            "novelty_reason": "This appears totally new.",
+            "similar_existing_work": [
+                {
+                    "summary": "Fake related paper.",
+                    "source_ids": ["pubmed:111111"],
+                    "similarity_type": "method",
+                }
+            ],
+            "gcc_kuwait_gap": {"status": "present", "explanation": "No GCC work.", "source_ids": []},
+            "clinical_trials_overlap": {
+                "status": "strong_overlap",
+                "matching_trial_source_ids": ["clinical_trials:NCT99999999"],
+                "explanation": "Fake trial NCT99999999.",
+            },
+            "final_recommendation": {"recommendation": "pursue_as_is", "reason": "Looks novel."},
+        },
+        idea="source-free novelty idea",
+        planner_output={},
+        strictness_level="wild",
+        evidence_status="no_external_evidence_found",
+        evidence_items=[],
+    )
+    rendered = render_novelty_markdown({**normalized, "sources_used": []})
+
+    assert normalized["novelty_score"] == 3
+    assert normalized["novelty_level"] == "moderate"
+    assert "novelty is uncertain" in normalized["novelty_reason"]
+    assert normalized["similar_existing_work"] == []
+    assert normalized["gcc_kuwait_gap"]["status"] == "unclear"
+    assert "unclear" in normalized["gcc_kuwait_gap"]["explanation"]
+    assert normalized["clinical_trials_overlap"]["status"] == "none_found"
+    assert "current search" in normalized["clinical_trials_overlap"]["explanation"]
+    assert normalized["final_recommendation"]["recommendation"] == "refine_before_pursuing"
+    assert "NCT99999999" not in rendered
+    assert "No external sources were used." in rendered
+    assert "Creative refinement" in rendered
+    assert "**Novelty mode:** wild" not in rendered
+
+
+def test_clinical_trial_overlap_uses_clinicaltrials_sources_only() -> None:
+    pubmed_source = ExternalEvidenceItem(
+        source_type="pubmed",
+        source_name="PubMed",
+        title="Non-trial source",
+        external_id="12345",
+        retrieved_at=datetime.now(UTC),
+    )
+    normalized = _normalize_novelty_output(
+        {
+            "clinical_trials_overlap": {
+                "status": "partial_overlap",
+                "matching_trial_source_ids": ["pubmed:12345"],
+                "explanation": "A paper is not a trial source.",
+            }
+        },
+        idea="trial overlap idea",
+        planner_output={},
+        strictness_level="conservative",
+        evidence_status="real_external_evidence",
+        evidence_items=[pubmed_source],
+    )
+
+    assert normalized["clinical_trials_overlap"]["matching_trial_source_ids"] == []
+    assert normalized["clinical_trials_overlap"]["status"] == "none_found"
 
 
 def test_evidence_status_changes_for_real_and_partial_results() -> None:

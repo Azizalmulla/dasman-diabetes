@@ -173,6 +173,64 @@ export type DiscoveryFinalOutput = {
   tool_warnings: string[];
 };
 
+export type NoveltySimilarWork = {
+  summary: string;
+  source_ids: string[];
+  similarity_type: "population" | "exposure" | "outcome" | "method" | "geography" | "mechanism";
+};
+
+export type NoveltyGap = {
+  gap: string;
+  why_it_matters: string;
+  source_ids: string[];
+};
+
+export type GccKuwaitGap = {
+  status: "present" | "absent" | "unclear";
+  explanation: string;
+  source_ids: string[];
+};
+
+export type ClinicalTrialsOverlap = {
+  status: "none_found" | "partial_overlap" | "strong_overlap";
+  matching_trial_source_ids: string[];
+  explanation: string;
+};
+
+export type SuggestedNovelAngle = {
+  modified_idea: string;
+  why_more_novel: string;
+  validation_needed: string;
+};
+
+export type NoveltyFinalOutput = {
+  idea_interpretation: string;
+  strictness_level: string;
+  evidence_status: string;
+  extracted_concepts: {
+    population: string;
+    exposure_or_intervention: string;
+    outcome: string;
+    disease_area: string;
+    data_modality: string;
+    geography: string;
+  };
+  novelty_score: number;
+  novelty_level: "low" | "moderate" | "high" | "very_high";
+  novelty_reason: string;
+  similar_existing_work: NoveltySimilarWork[];
+  underexplored_gaps: NoveltyGap[];
+  gcc_kuwait_gap: GccKuwaitGap;
+  clinical_trials_overlap: ClinicalTrialsOverlap;
+  suggested_novel_angles: SuggestedNovelAngle[];
+  final_recommendation: {
+    recommendation: "pursue_as_is" | "refine_before_pursuing" | "likely_not_novel";
+    reason: string;
+  };
+  sources_used: EvidenceSource[];
+  tool_warnings: string[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(
