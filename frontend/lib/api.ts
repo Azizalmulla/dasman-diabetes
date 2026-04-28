@@ -16,6 +16,18 @@ export type AuthTokens = {
   user: AuthUser;
 };
 
+export type Workspace = {
+  id: string;
+  organization_id: string;
+  owner_id: string;
+  name: string;
+  type: "research" | "literature" | "dataset" | "imaging" | "report";
+  status: "active" | "archived";
+  visibility: "private" | "organization";
+  settings_json: Record<string, unknown>;
+  created_at: string;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(
