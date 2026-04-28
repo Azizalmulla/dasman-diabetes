@@ -30,7 +30,13 @@ const moduleCards = [
     description: "Turn a diabetes research idea into a structured study design.",
     cta: "Open Experiment Designer",
   },
-  { name: "Report Builder", href: "#", enabled: false, description: "", cta: "" },
+  {
+    name: "Report Builder",
+    href: "reports",
+    enabled: true,
+    description: "Draft polished research documents from workspace ideas and outputs.",
+    cta: "Open Report Builder",
+  },
 ];
 
 function visibilityLabel(visibility: Workspace["visibility"]) {

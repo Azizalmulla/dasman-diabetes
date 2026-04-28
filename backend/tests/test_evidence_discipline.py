@@ -10,9 +10,11 @@ from dasman.agents.orchestrator import (
     _normalize_discovery_output,
     _normalize_experiment_output,
     _normalize_novelty_output,
+    _normalize_report_output,
     render_discovery_markdown,
     render_experiment_markdown,
     render_novelty_markdown,
+    render_report_markdown,
 )
 from dasman.config import Settings
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
@@ -647,6 +649,87 @@ def test_experiment_no_evidence_found_still_returns_limited_study_design() -> No
     assert "Fake design note" not in rendered
     assert "No external sources were used." in rendered
     assert "Start with a pilot design" in rendered
+
+
+def test_report_output_uses_backend_owned_sources_and_scrubs_fake_references() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="semantic_scholar",
+        source_name="Semantic Scholar",
+        title="Returned report source",
+        external_id="paper-1",
+        retrieved_at=datetime.now(UTC),
+    )
+    normalized = _normalize_report_output(
+        {
+            "report_title": "Proposal using fake DOI 10.9999/fake",
+            "report_type": "research_proposal",
+            "executive_summary": "Draft summary should not cite PMID: 999999.",
+            "background": "Background with source_id semantic_scholar:paper-1.",
+            "research_gap": "Gap needs validation.",
+            "objective": "Draft a report.",
+            "hypothesis_or_research_question": "Can this be studied?",
+            "methods_or_study_design": "Use an observational design.",
+            "evidence_summary": "Evidence is source-linked only.",
+            "novelty_summary": "Novelty requires review.",
+            "expected_contribution": "A better draft.",
+            "limitations": ["limited evidence"],
+            "ethical_or_privacy_notes": ["de-identify data"],
+            "next_steps": ["verify sources"],
+            "references_or_sources_used": [
+                {"source_id": "semantic_scholar:fake", "title": "Fake LLM source"}
+            ],
+        },
+        source_content="report source content",
+        planner_output={},
+        report_type="research_proposal",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+    rendered = render_report_markdown(
+        {
+            **normalized,
+            "references_or_sources_used": [returned_source.to_dict()],
+            "tool_warnings": [],
+        }
+    )
+
+    assert "references_or_sources_used" not in normalized
+    assert "Fake LLM source" not in rendered
+    assert "PMID: 999999" not in rendered
+    assert "10.9999/fake" not in rendered
+    assert "Returned report source" in rendered
+
+
+def test_report_no_evidence_found_still_creates_limited_report() -> None:
+    normalized = _normalize_report_output(
+        {
+            "report_title": "Source-free memo",
+            "report_type": "internal_research_memo",
+            "executive_summary": "Research draft without external sources.",
+            "objective": "Summarize a workspace idea.",
+            "hypothesis_or_research_question": "Is this idea worth developing?",
+            "methods_or_study_design": "Use expert review first.",
+            "references_or_sources_used": [{"source_id": "pubmed:111111", "title": "Fake"}],
+        },
+        source_content="workspace idea",
+        planner_output={},
+        report_type="internal_research_memo",
+        evidence_status="no_external_evidence_found",
+        evidence_items=[],
+    )
+    rendered = render_report_markdown(
+        {**normalized, "references_or_sources_used": [], "tool_warnings": []}
+    )
+
+    assert normalized["report_type"] == "internal_research_memo"
+    assert "No source-linked external evidence was returned" in " ".join(
+        normalized["overall_limitations"]
+    )
+    assert "explicit assumptions" in " ".join(normalized["overall_limitations"])
+    assert "validation" in " ".join(normalized["overall_limitations"])
+    assert "Fake" not in rendered
+    assert "No external sources were used." in rendered
+    assert "Source-free memo" in rendered
 
 
 def test_evidence_status_changes_for_real_and_partial_results() -> None:

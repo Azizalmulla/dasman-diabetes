@@ -13,7 +13,7 @@ from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
 from dasman.db.models.audit import AuditLog
 from dasman.db.models.agent import AgentStep, ToolCall
-from dasman.db.models.content import Message
+from dasman.db.models.content import Message, Report
 from dasman.db.models.enums import MessageRole, WorkspaceMemberRole
 from dasman.db.models.user import Role, User, UserRole
 from dasman.db.models.workspace import WorkspaceMember
@@ -167,6 +167,50 @@ class FakeLLMProvider:
               "analysis_plan_concerns": ["missing data plan"],
               "ethics_privacy_concerns": ["data governance"],
               "recommended_revisions": ["predefine sensitivity analyses"]
+            }
+            """
+        elif "Report Planner Prompt" in system_prompt:
+            content = """
+            {
+              "report_type": "research_proposal",
+              "report_goal": "Draft a diabetes research proposal",
+              "required_sections": ["executive summary", "methods", "limitations"],
+              "evidence_queries": ["CGM variability diabetes proposal"],
+              "needs_evidence_lookup": true
+            }
+            """
+        elif "Report Synthesis Prompt" in system_prompt:
+            content = """
+            {
+              "report_title": "CGM Variability Research Proposal",
+              "report_type": "research_proposal",
+              "executive_summary": "This is a research-use proposal draft.",
+              "background": "CGM variability may be relevant to diabetes research.",
+              "research_gap": "The workspace idea needs source-linked validation.",
+              "objective": "Draft a study-ready proposal.",
+              "hypothesis_or_research_question": "Can CGM variability improve risk stratification?",
+              "methods_or_study_design": "Use a retrospective cohort design for initial testing.",
+              "evidence_summary": "No source-linked evidence was returned in this stubbed test.",
+              "novelty_summary": "Novelty requires external comparison.",
+              "expected_contribution": "A clearer proposal for expert review.",
+              "limitations": ["stubbed evidence"],
+              "ethical_or_privacy_notes": ["de-identify records"],
+              "next_steps": ["review evidence", "revise proposal"],
+              "overall_limitations": ["requires validation"],
+              "references_or_sources_used": [
+                {"source_id": "pubmed:fake", "title": "Fake source"}
+              ]
+            }
+            """
+        elif "Report Critic Prompt" in system_prompt:
+            content = """
+            {
+              "overall_critique": "Clear draft but needs stronger evidence review.",
+              "clarity_issues": ["tighten objective"],
+              "scientific_strength_issues": ["stubbed evidence"],
+              "missing_sections": [],
+              "overclaim_risks": ["novelty may be overstated"],
+              "recommended_revisions": ["verify sources"]
             }
             """
         elif "Planner Prompt" in system_prompt:
@@ -786,6 +830,171 @@ async def test_experiment_designer_failure_emits_fail_audit_event(
             action_names = list(audit_result.scalars())
             assert "experiment.run.create" in action_names
             assert "experiment.run.fail" in action_names
+
+
+@pytest.mark.asyncio
+async def test_report_builder_requires_workspace_access_saves_report_and_emits_audit_events(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    await register_user(client, email="admin@example.com")
+    owner = await register_user(client, email="owner@example.com")
+    other = await register_user(client, email="other@example.com")
+    workspace = await create_workspace(client, owner, name="Report Access")
+
+    no_access = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(other),
+        json={
+            "mode": "report_builder",
+            "creativity_level": "balanced",
+            "prompt": "Draft a proposal from this idea.",
+            "options": {"report_type": "research_proposal"},
+        },
+    )
+    assert no_access.status_code == 403
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(owner),
+        json={
+            "mode": "report_builder",
+            "creativity_level": "balanced",
+            "prompt": "Draft a proposal from this idea.",
+            "options": {"report_type": "research_proposal"},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    agent_run = response.json()["agent_run"]
+    assert agent_run["status"] == "completed"
+    assert agent_run["mode"] == "report_builder"
+    assert agent_run["model_profile"] == "report_builder_phase_2f"
+    assert [step["agent_name"] for step in agent_run["steps"]] == [
+        "report_planner",
+        "stub_evidence",
+        "report_synthesis",
+        "report_critic",
+        "safety",
+        "final_response",
+    ]
+    final_output = agent_run["steps"][-1]["output_json"]
+    assert final_output["report_title"] == "CGM Variability Research Proposal"
+    assert "references_or_sources_used" in final_output
+    assert final_output["references_or_sources_used"] == []
+
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run["id"]),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Report Builder Result" in final_message.content_md
+        assert "Fake source" not in final_message.content_md
+
+        reports = list(
+            await session.execute(select(Report).where(Report.workspace_id == UUID(workspace["id"])))
+        ).scalars()
+        assert len(reports) == 1
+        report = reports[0]
+        assert "Report Builder Result" in report.content_md
+        assert "CGM Variability Research Proposal" in report.content_md
+
+        audit_result = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+        )
+        action_names = list(audit_result.scalars())
+        assert "report.run.create" in action_names
+        assert "report.run.complete" in action_names
+
+        report_audit = await session.execute(
+            select(AuditLog.action).where(AuditLog.entity_id == report.id)
+        )
+        assert "report.create" in list(report_audit.scalars())
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_run_report_builder(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="admin@example.com")
+    viewer = await register_user(client, email="viewer@example.com")
+    workspace = await create_workspace(client, admin, name="Report Viewer")
+
+    async with sessionmaker_fixture() as session:
+        viewer_user = (
+            await session.execute(select(User).where(User.email == "viewer@example.com"))
+        ).scalar_one()
+        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
+        session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
+        session.add(
+            WorkspaceMember(
+                workspace_id=UUID(workspace["id"]),
+                user_id=viewer_user.id,
+                role=WorkspaceMemberRole.VIEWER,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(viewer),
+        json={
+            "mode": "report_builder",
+            "creativity_level": "balanced",
+            "prompt": "Viewer should not generate reports.",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_report_builder_failure_emits_fail_audit_event(
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    settings = Settings(app_env="test", jwt_secret_key="test-secret-key-that-is-long-enough")
+    app = create_app(settings)
+
+    async def override_get_db_session() -> AsyncIterator:
+        async with sessionmaker_fixture() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_get_db_session
+    app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
+    app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        admin = await register_user(client, email="admin@example.com")
+        workspace = await create_workspace(client, admin, name="Failing Report")
+        response = await client.post(
+            f"/api/workspaces/{workspace['id']}/agent-runs",
+            headers=auth_headers(admin),
+            json={
+                "mode": "report_builder",
+                "creativity_level": "balanced",
+                "prompt": "fail report please",
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        agent_run = response.json()["agent_run"]
+        assert agent_run["status"] == "failed"
+
+        async with sessionmaker_fixture() as session:
+            audit_result = await session.execute(
+                select(AuditLog.action).where(AuditLog.entity_id == UUID(agent_run["id"]))
+            )
+            action_names = list(audit_result.scalars())
+            assert "report.run.create" in action_names
+            assert "report.run.fail" in action_names
+            report_result = await session.execute(select(Report))
+            assert list(report_result.scalars()) == []
 
 
 @pytest.mark.asyncio

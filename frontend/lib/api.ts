@@ -287,6 +287,29 @@ export type ExperimentFinalOutput = {
   tool_warnings: string[];
 };
 
+export type ReportFinalOutput = {
+  report_title: string;
+  report_type: string;
+  executive_summary: string;
+  background: string;
+  research_gap: string;
+  objective: string;
+  hypothesis_or_research_question: string;
+  methods_or_study_design: string;
+  evidence_summary: string;
+  novelty_summary: string;
+  expected_contribution: string;
+  limitations: string[];
+  ethical_or_privacy_notes: string[];
+  next_steps: string[];
+  references_or_sources_used: EvidenceSource[];
+  critic_review: Record<string, string | string[]>;
+  safety_review: Record<string, unknown>;
+  evidence_status: string;
+  tool_warnings: string[];
+  overall_limitations: string[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(

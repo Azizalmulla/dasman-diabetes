@@ -67,6 +67,15 @@ STUDY_DESIGN_TYPES = {
     "mixed-methods",
     "other",
 }
+REPORT_TYPES = {
+    "research_proposal",
+    "study_design_report",
+    "literature_intelligence_brief",
+    "novelty_assessment_report",
+    "executive_summary",
+    "conference_abstract",
+    "internal_research_memo",
+}
 
 
 @dataclass
@@ -562,6 +571,129 @@ class ExperimentDesignerOrchestrator(DiscoveryLabOrchestrator):
             agent_run.error = str(exc)
             agent_run.finished_at = datetime.now(UTC)
             raise
+
+
+class ReportBuilderOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        source_content: str,
+        report_type: str,
+    ) -> dict[str, Any]:
+        try:
+            planner_output = await self._run_llm_step(
+                agent_run,
+                ordinal=1,
+                agent_name="report_planner",
+                prompt_name="report_planner",
+                model=self.context.llm.models.router_planner,
+                user_payload={"content": source_content, "requested_report_type": report_type},
+            )
+            evidence_output = (
+                await self._run_evidence_step(
+                    agent_run,
+                    ordinal=2,
+                    prompt=source_content,
+                    planner_output=planner_output,
+                )
+                if planner_output.get("needs_evidence_lookup", True) is not False
+                else await self._run_evidence_not_requested_step(agent_run, ordinal=2)
+            )
+            evidence_items = _evidence_items_from_output(evidence_output)
+            synthesis_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="report_synthesis",
+                prompt_name="report_synthesis",
+                model=self.context.llm.models.main,
+                user_payload={
+                    "content": source_content,
+                    "requested_report_type": report_type,
+                    "planner_output": planner_output,
+                    "external_evidence": evidence_output,
+                    "allowed_sources": evidence_output["sources"],
+                    "required_evidence_status": evidence_output["evidence_status"],
+                },
+            )
+            synthesis_output = _normalize_report_output(
+                synthesis_output,
+                source_content=source_content,
+                planner_output=planner_output,
+                report_type=report_type,
+                evidence_status=evidence_output["evidence_status"],
+                evidence_items=evidence_items,
+            )
+            critic_output = await self._run_llm_step(
+                agent_run,
+                ordinal=4,
+                agent_name="report_critic",
+                prompt_name="report_critic",
+                model=self.context.llm.models.critic,
+                user_payload=synthesis_output,
+            )
+            final_output = _apply_report_critic(
+                synthesis_output,
+                critic_output,
+                evidence_items=evidence_items,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=5,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=evidence_items,
+            )
+            final_output["evidence_status"] = evidence_output["evidence_status"]
+            final_output["references_or_sources_used"] = evidence_output["sources"]
+            final_output["tool_warnings"] = evidence_output["tool_warnings"]
+            final_output.setdefault("overall_limitations", []).append(
+                _evidence_limitation_for_status(evidence_output["evidence_status"])
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=6)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    async def _run_evidence_not_requested_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        ordinal: int,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        output = {
+            "source": "not_requested",
+            "is_stubbed": False,
+            "evidence_status": "no_external_evidence_found",
+            "sources": [],
+            "tool_warnings": ["External evidence lookup was not requested for this report draft."],
+            "items": [],
+        }
+        self.context.db.add(
+            AgentStep(
+                agent_run_id=agent_run.id,
+                ordinal=ordinal,
+                agent_name="evidence_not_requested",
+                input_json={"reason": "planner reported no evidence lookup needed"},
+                output_json=output,
+                status=StepStatus.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        await self.context.db.flush()
+        return output
 
 
 def _loads_json_object(content: str) -> dict[str, Any]:
@@ -1366,6 +1498,81 @@ def _apply_experiment_critic(
     return synthesis
 
 
+def _normalize_report_output(
+    output: dict[str, Any],
+    *,
+    source_content: str,
+    planner_output: dict[str, Any],
+    report_type: str,
+    evidence_status: str,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    output["report_type"] = _allowed_value(
+        output.get("report_type") or planner_output.get("report_type") or report_type,
+        allowed=REPORT_TYPES,
+        fallback=_report_type_fallback(report_type),
+    )
+    output["evidence_status"] = evidence_status
+    output.pop("sources_used", None)
+    output.pop("references_or_sources_used", None)
+    output["report_title"] = str(output.get("report_title") or "Untitled research report").strip()
+    output["executive_summary"] = str(output.get("executive_summary") or "").strip()
+    output["background"] = str(output.get("background") or "").strip()
+    output["research_gap"] = str(output.get("research_gap") or "").strip()
+    output["objective"] = str(output.get("objective") or planner_output.get("report_goal") or "").strip()
+    output["hypothesis_or_research_question"] = str(
+        output.get("hypothesis_or_research_question") or source_content[:500]
+    ).strip()
+    output["methods_or_study_design"] = str(output.get("methods_or_study_design") or "").strip()
+    output["evidence_summary"] = str(output.get("evidence_summary") or "").strip()
+    output["novelty_summary"] = str(output.get("novelty_summary") or "").strip()
+    output["expected_contribution"] = str(output.get("expected_contribution") or "").strip()
+    output["limitations"] = _string_list(output.get("limitations"))
+    output["ethical_or_privacy_notes"] = _string_list(output.get("ethical_or_privacy_notes"))
+    output["next_steps"] = _string_list(output.get("next_steps")) or [
+        "Review the draft with the research team.",
+        "Verify evidence, methods, ethics, and feasibility details.",
+        "Revise into the target institutional or journal format.",
+    ]
+    output.setdefault("overall_limitations", [])
+    if not evidence_items or evidence_status == "no_external_evidence_found":
+        output["overall_limitations"].extend(
+            [
+                (
+                    "No source-linked external evidence was returned; references were unavailable "
+                    "from the current search."
+                ),
+                (
+                    "The report draft depends on explicit assumptions and requires source "
+                    "verification, expert review, and validation before reuse."
+                ),
+            ]
+        )
+    return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
+
+
+def _report_type_fallback(report_type: str) -> str:
+    return report_type if report_type in REPORT_TYPES else "research_proposal"
+
+
+def _apply_report_critic(
+    synthesis: dict[str, Any],
+    critic: dict[str, Any],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    critic = _sanitize_unapproved_source_claims(critic, evidence_items=evidence_items)
+    synthesis["critic_review"] = {
+        "overall_critique": str(critic.get("overall_critique") or "").strip(),
+        "clarity_issues": _string_list(critic.get("clarity_issues")),
+        "scientific_strength_issues": _string_list(critic.get("scientific_strength_issues")),
+        "missing_sections": _string_list(critic.get("missing_sections")),
+        "overclaim_risks": _string_list(critic.get("overclaim_risks")),
+        "recommended_revisions": _string_list(critic.get("recommended_revisions")),
+    }
+    return synthesis
+
+
 def _evidence_query(prompt: str, planner_output: dict[str, Any]) -> str:
     queries = []
     for key in ("evidence_queries", "trial_queries", "stub_evidence_queries"):
@@ -1751,6 +1958,70 @@ def render_experiment_markdown(output: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_report_markdown(output: dict[str, Any]) -> str:
+    evidence_status = output.get("evidence_status", "unknown")
+    lines = [
+        "## Report Builder Result",
+        "",
+        f"**Report type:** {output.get('report_type', '')}",
+        f"**Evidence status:** {evidence_status}",
+        "",
+        f"# {output.get('report_title', 'Untitled research report')}",
+        "",
+        "### Executive Summary",
+        output.get("executive_summary", ""),
+        "",
+        "### Background",
+        output.get("background", ""),
+        "",
+        "### Research Gap",
+        output.get("research_gap", ""),
+        "",
+        "### Objective",
+        output.get("objective", ""),
+        "",
+        "### Hypothesis Or Research Question",
+        output.get("hypothesis_or_research_question", ""),
+        "",
+        "### Methods Or Study Design",
+        output.get("methods_or_study_design", ""),
+        "",
+        "### Evidence Summary",
+        output.get("evidence_summary", ""),
+        "",
+        "### Novelty Summary",
+        output.get("novelty_summary", ""),
+        "",
+        "### Expected Contribution",
+        output.get("expected_contribution", ""),
+        "",
+        "### Limitations",
+        *[f"- {item}" for item in output.get("limitations", [])],
+        "",
+        "### Ethical Or Privacy Notes",
+        *[f"- {item}" for item in output.get("ethical_or_privacy_notes", [])],
+        "",
+        "### Next Steps",
+        *[f"- {item}" for item in output.get("next_steps", [])],
+        "",
+        "### Critic Review",
+        *_render_report_critic(output.get("critic_review", {})),
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+        "",
+        "### References Or Sources Used",
+        *_render_sources(output.get("references_or_sources_used", [])),
+        "",
+        "### Tool Warnings",
+        *_render_tool_warnings(output.get("tool_warnings", []), evidence_status=evidence_status),
+        "",
+        "### Overall Limitations",
+        *[f"- {item}" for item in output.get("overall_limitations", [])],
+    ]
+    return "\n".join(lines)
+
+
 def _render_list(label: str, items: Any) -> list[str]:
     if not isinstance(items, list) or not items:
         return [f"- {label}: none specified"]
@@ -1832,6 +2103,23 @@ def _render_experiment_critic(critic: Any) -> list[str]:
         ("feasibility_concerns", "Feasibility concerns"),
         ("analysis_plan_concerns", "Analysis concerns"),
         ("ethics_privacy_concerns", "Ethics/privacy concerns"),
+        ("recommended_revisions", "Recommended revisions"),
+    ]:
+        values = critic.get(key, [])
+        if isinstance(values, list) and values:
+            lines.append(f"- {label}: {', '.join(map(str, values))}")
+    return lines
+
+
+def _render_report_critic(critic: Any) -> list[str]:
+    if not isinstance(critic, dict) or not critic:
+        return ["- No critic review was produced."]
+    lines = [f"- Overall critique: {critic.get('overall_critique', '')}"]
+    for key, label in [
+        ("clarity_issues", "Clarity issues"),
+        ("scientific_strength_issues", "Scientific strength issues"),
+        ("missing_sections", "Missing sections"),
+        ("overclaim_risks", "Overclaim risks"),
         ("recommended_revisions", "Recommended revisions"),
     ]:
         values = critic.get(key, [])

@@ -15,16 +15,18 @@ from dasman.agents.orchestrator import (
     DiscoveryLabOrchestrator,
     ExperimentDesignerOrchestrator,
     NoveltyRadarOrchestrator,
+    ReportBuilderOrchestrator,
     render_discovery_markdown,
     render_experiment_markdown,
     render_novelty_markdown,
+    render_report_markdown,
 )
 from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
-from dasman.db.models.content import Message
-from dasman.db.models.enums import AgentRunMode, MessageRole, RunStatus
+from dasman.db.models.content import Message, Report
+from dasman.db.models.enums import AgentRunMode, MessageRole, ReportKind, ReportStatus, RunStatus
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
@@ -169,11 +171,15 @@ async def create_agent_run(
         AgentRunMode.DISCOVERY_LAB,
         AgentRunMode.NOVELTY_RADAR,
         AgentRunMode.EXPERIMENT_DESIGNER,
+        AgentRunMode.REPORT_BUILDER,
     }
     if payload.mode not in supported_modes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only Discovery Lab, Novelty Radar, and Experiment Designer runs are supported",
+            detail=(
+                "Only Discovery Lab, Novelty Radar, Experiment Designer, "
+                "and Report Builder runs are supported"
+            ),
         )
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
@@ -265,14 +271,37 @@ async def create_agent_run(
         evidence_toolset=evidence_toolset,
     )
     orchestrator = (
-        ExperimentDesignerOrchestrator(context)
+        ReportBuilderOrchestrator(context)
+        if payload.mode == AgentRunMode.REPORT_BUILDER
+        else ExperimentDesignerOrchestrator(context)
         if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER
         else NoveltyRadarOrchestrator(context)
         if payload.mode == AgentRunMode.NOVELTY_RADAR
         else DiscoveryLabOrchestrator(context)
     )
+    saved_report: Report | None = None
     try:
-        if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
+        if payload.mode == AgentRunMode.REPORT_BUILDER:
+            source_content = await _report_source_content_for_payload(
+                db,
+                workspace_id=workspace_id,
+                payload=payload,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                source_content=source_content,
+                report_type=_report_type_for_payload(payload),
+            )
+            content_md = render_report_markdown(final_output)
+            saved_report = Report(
+                workspace_id=workspace_id,
+                kind=_report_kind_for_payload(payload),
+                content_md=content_md,
+                status=ReportStatus.READY,
+            )
+            db.add(saved_report)
+            await db.flush()
+        elif payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
             final_output = await orchestrator.run(
                 agent_run,
                 prompt=payload.prompt,
@@ -326,7 +355,28 @@ async def create_agent_run(
             },
             request=request,
         )
-    except Exception:
+        if saved_report is not None:
+            await write_audit_log(
+                db,
+                action="report.create",
+                actor_kind="system",
+                actor_user_id=current_user.id,
+                entity_type="report",
+                entity_id=saved_report.id,
+                metadata={
+                    "workspace_id": str(workspace_id),
+                    "agent_run_id": str(agent_run.id),
+                    "report_type": final_output.get("report_type"),
+                },
+                request=request,
+            )
+    except Exception as exc:
+        if saved_report is not None:
+            await db.delete(saved_report)
+            saved_report = None
+        agent_run.status = RunStatus.FAILED
+        agent_run.error = str(exc)
+        agent_run.finished_at = datetime.now(UTC)
         await write_audit_log(
             db,
             action="agent_run.fail",
@@ -357,6 +407,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
         return "novelty_radar"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return "experiment_designer"
+    if mode == AgentRunMode.REPORT_BUILDER:
+        return "report_builder"
     return "discovery_lab"
 
 
@@ -365,6 +417,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
         return "novelty_radar_phase_2d"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return "experiment_designer_phase_2e"
+    if mode == AgentRunMode.REPORT_BUILDER:
+        return "report_builder_phase_2f"
     return "discovery_lab_phase_2c"
 
 
@@ -373,6 +427,8 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
         return "Phase 2D Novelty Radar evidence-linked novelty assessment."
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return "Phase 2E Experiment Designer evidence-linked study design."
+    if mode == AgentRunMode.REPORT_BUILDER:
+        return "Phase 2F Report Builder research draft generation."
     return "Phase 2C creative Discovery Lab intelligence foundation."
 
 
@@ -381,6 +437,8 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
         return "novelty"
     if mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return "experiment"
+    if mode == AgentRunMode.REPORT_BUILDER:
+        return "report"
     return "discovery_lab"
 
 
@@ -394,7 +452,74 @@ def _design_preference_for_payload(payload: AgentRunCreateRequest) -> str:
 def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
     if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
         return {"study_preference": _design_preference_for_payload(payload)}
+    if payload.mode == AgentRunMode.REPORT_BUILDER:
+        return {
+            "report_type": _report_type_for_payload(payload),
+            "use_workspace_outputs": str(_use_workspace_outputs(payload)).lower(),
+        }
     return {}
+
+
+def _report_type_for_payload(payload: AgentRunCreateRequest) -> str:
+    report_type = payload.options.get("report_type") if isinstance(payload.options, dict) else None
+    allowed = {
+        "research_proposal",
+        "study_design_report",
+        "literature_intelligence_brief",
+        "novelty_assessment_report",
+        "executive_summary",
+        "conference_abstract",
+        "internal_research_memo",
+    }
+    report_type = str(report_type or "research_proposal")
+    return report_type if report_type in allowed else "research_proposal"
+
+
+def _report_kind_for_payload(payload: AgentRunCreateRequest) -> ReportKind:
+    mapping = {
+        "research_proposal": ReportKind.PROPOSAL,
+        "study_design_report": ReportKind.STUDY_DESIGN,
+        "literature_intelligence_brief": ReportKind.LITERATURE_REVIEW,
+        "novelty_assessment_report": ReportKind.LITERATURE_REVIEW,
+        "executive_summary": ReportKind.EXECUTIVE_SUMMARY,
+        "conference_abstract": ReportKind.ABSTRACT,
+        "internal_research_memo": ReportKind.ANALYSIS_SUMMARY,
+    }
+    return mapping[_report_type_for_payload(payload)]
+
+
+def _use_workspace_outputs(payload: AgentRunCreateRequest) -> bool:
+    if not isinstance(payload.options, dict):
+        return False
+    return bool(payload.options.get("use_workspace_outputs"))
+
+
+async def _report_source_content_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+) -> str:
+    prompt = payload.prompt.strip()
+    if not _use_workspace_outputs(payload):
+        return prompt
+
+    result = await db.execute(
+        select(Message)
+        .where(
+            Message.workspace_id == workspace_id,
+            Message.role == MessageRole.ASSISTANT,
+        )
+        .order_by(Message.created_at.desc())
+        .limit(6)
+    )
+    messages = list(result.scalars())
+    workspace_outputs = "\n\n---\n\n".join(
+        message.content_md[:4000] for message in reversed(messages)
+    ).strip()
+    if not workspace_outputs:
+        return prompt
+    return f"{prompt}\n\nWorkspace outputs to synthesize:\n\n{workspace_outputs}"[:20000]
 
 
 @router.get("/agent-runs/{agent_run_id}", response_model=AgentRunResponse)
