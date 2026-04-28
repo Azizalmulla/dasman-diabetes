@@ -2,7 +2,7 @@
 
 ## Status
 
-Planned for Phase 2B.
+Accepted and implemented in Phase 2B.
 
 ## Context
 

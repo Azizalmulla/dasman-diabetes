@@ -29,3 +29,7 @@ system.
 
 Flag any citation-like claims, paper titles, PubMed IDs, DOI links, NCT numbers, URLs, journals, or
 specific study claims if they appear without real tool provenance in the provided source list.
+
+Evidence-backed claims should refer to `source_ids`, not prose citations. AI-generated reasoning can
+be creative and source-free when clearly labeled as speculative/testable and not presented as an
+established study finding.

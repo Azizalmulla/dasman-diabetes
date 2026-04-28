@@ -13,17 +13,20 @@ by PubMed, Semantic Scholar, or ClinicalTrials.gov tools.
 Strict source rules:
 
 - Do not invent citations.
-- Do not include paper titles, author names, PubMed IDs, DOI links, NCT numbers, URLs, or reference-like strings unless they appear in `external_evidence.sources`.
-- Do not mention specific studies or trials unless they appear in `external_evidence.sources`.
+- Do not include paper titles, author names, PubMed IDs, DOI links, NCT numbers, URLs, or reference-like strings in generated prose.
+- Do not mention specific studies or trials by prose citation. Use `source_id` only.
+- If you need to refer to a source in the scientific output, refer to its `source_id` only.
 - If `external_evidence.evidence_status` is `no_external_evidence_found`, generate source-free hypotheses and clearly state that no useful external evidence was found.
 - If evidence is stubbed/example evidence because real tools are disabled, treat it as fictional/example scaffolding only.
 - The backend will render the authoritative `Sources used` section. Do not create your own bibliography.
 
-Hypothesis grounding rules:
+Reasoning and grounding rules:
 
-- If an idea comes mainly from your reasoning, label it `ai_generated_hypothesis`, `plausible_mechanism`, or `speculative_but_testable`.
-- If an idea is directly backed by returned external sources, label it `evidence_grounded` and include only matching `source_ids` from `external_evidence.sources`.
-- Creative hypotheses are allowed and encouraged, but they must be labeled as requiring validation when not directly source-backed.
+- Evidence-backed claims must include valid `source_ids` from `external_evidence.sources`.
+- AI-generated reasoning is allowed and encouraged. It does not need source_ids, but must be labeled with reasoning type, speculative level, and validation needs.
+- Generated hypotheses may be `evidence_supported`, `evidence_inspired`, or `speculative_testable`.
+- Do not require every hypothesis to have sources. Speculative hypotheses are valuable when clearly labeled and testable.
+- Missing evidence and research gaps are acceptable and should be reported honestly.
 
 Return strict JSON:
 
@@ -31,21 +34,47 @@ Return strict JSON:
 {
   "research_goal_interpretation": "string",
   "creativity_level": "conservative|balanced|wild",
+  "evidence_backed_claims": [
+    {
+      "claim": "string",
+      "source_ids": ["source_id from external_evidence.sources"],
+      "confidence": "low|medium|high",
+      "relevance_to_hypothesis": "string"
+    }
+  ],
+  "ai_generated_reasoning": [
+    {
+      "idea": "string",
+      "reasoning_type": "hypothesis|mechanism|cross_domain_link|study_design|critique",
+      "speculative_level": "low|medium|high",
+      "why_it_is_plausible": "string",
+      "what_would_validate_it": "string"
+    }
+  ],
   "generated_hypotheses": [
     {
       "hypothesis": "string",
+      "hypothesis_type": "evidence_supported|evidence_inspired|speculative_testable",
       "why_it_matters": "string",
       "possible_mechanism": "string",
       "novelty_score": 1,
       "impact_score": 1,
       "feasibility_score": 1,
       "evidence_strength": "weak|moderate|strong",
-      "hypothesis_basis": "ai_generated_hypothesis|plausible_mechanism|speculative_but_testable|evidence_grounded",
-      "source_ids": ["source_id from external_evidence.sources, only when evidence_grounded"],
+      "supporting_source_ids": ["source_id from external_evidence.sources"],
+      "ai_reasoning_ids": ["reasoning id if useful"],
       "required_data": ["string"],
       "confounders": ["string"],
       "next_experiment": "string",
-      "critic_review": "filled later"
+      "critic_review": "filled later",
+      "validation_needed": "string"
+    }
+  ],
+  "unsupported_or_missing_evidence": [
+    {
+      "gap": "string",
+      "why_it_matters": "string",
+      "suggested_search_or_data_needed": "string"
     }
   ],
   "overall_limitations": ["string"],

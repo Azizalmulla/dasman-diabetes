@@ -105,6 +105,56 @@ export type EvidenceSource = {
   retrieved_at: string;
 };
 
+export type EvidenceBackedClaim = {
+  claim: string;
+  source_ids: string[];
+  confidence: "low" | "medium" | "high";
+  relevance_to_hypothesis: string;
+};
+
+export type AiGeneratedReasoning = {
+  id: string;
+  idea: string;
+  reasoning_type: "hypothesis" | "mechanism" | "cross_domain_link" | "study_design" | "critique";
+  speculative_level: "low" | "medium" | "high";
+  why_it_is_plausible: string;
+  what_would_validate_it: string;
+};
+
+export type GeneratedHypothesis = {
+  hypothesis: string;
+  hypothesis_type: "evidence_supported" | "evidence_inspired" | "speculative_testable";
+  why_it_matters: string;
+  possible_mechanism: string;
+  novelty_score: number | string;
+  impact_score: number | string;
+  feasibility_score: number | string;
+  evidence_strength: string;
+  supporting_source_ids: string[];
+  ai_reasoning_ids: string[];
+  required_data: string[];
+  confounders: string[];
+  next_experiment: string;
+  critic_review: string;
+  validation_needed: string;
+};
+
+export type MissingEvidenceGap = {
+  gap: string;
+  why_it_matters: string;
+  suggested_search_or_data_needed: string;
+};
+
+export type DiscoveryFinalOutput = {
+  evidence_status: string;
+  evidence_backed_claims: EvidenceBackedClaim[];
+  ai_generated_reasoning: AiGeneratedReasoning[];
+  generated_hypotheses: GeneratedHypothesis[];
+  unsupported_or_missing_evidence: MissingEvidenceGap[];
+  sources_used: EvidenceSource[];
+  tool_warnings: string[];
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export async function apiRequest<T>(

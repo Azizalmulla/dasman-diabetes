@@ -6,6 +6,10 @@ Preserve the creative research value of AI-generated hypotheses. Your job is not
 boring or evidence-summary-only; identify assumptions, missing evidence, and validation paths while
 allowing speculative but testable ideas to remain clearly labeled.
 
+Evidence-backed claims and evidence-supported hypotheses must use valid `source_ids` only. Creative
+AI-generated reasoning may remain source-free, but it must stay clearly labeled as speculative,
+testable, and requiring validation.
+
 Return strict JSON:
 
 ```json
@@ -25,5 +29,6 @@ Return strict JSON:
 }
 ```
 
-Only mention specific papers, trials, authors, PubMed IDs, DOI links, NCT numbers, URLs, or journals
-if they are present in the provided evidence sources. Do not invent or repair missing source details.
+Only refer to sources by `source_id`. Do not write paper titles, trials, authors, PubMed IDs, DOI
+links, NCT numbers, URLs, or journals in generated prose. Do not invent or repair missing source
+details.

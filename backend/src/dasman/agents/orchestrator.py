@@ -28,7 +28,7 @@ CITATION_LIKE_PATTERNS = [
     re.compile(r"\bPMID\s*:?\s*\d+\b", re.IGNORECASE),
     re.compile(r"\bdoi\s*:?\s*10\.\S+\b", re.IGNORECASE),
     re.compile(r"\b10\.\d{4,9}/\S+\b", re.IGNORECASE),
-    re.compile(r"\bNCT\d{8}\b", re.IGNORECASE),
+    re.compile(r"(?<!:)\bNCT\d{8}\b", re.IGNORECASE),
     re.compile(r"https?://\S+", re.IGNORECASE),
     re.compile(r"\b[A-Z][A-Za-z-]+ et al\."),
 ]
@@ -46,6 +46,10 @@ DISALLOWED_CITATION_KEYS = {
     "paper_title",
     "url",
 }
+CLAIM_CONFIDENCE_VALUES = {"low", "medium", "high"}
+REASONING_TYPES = {"hypothesis", "mechanism", "cross_domain_link", "study_design", "critique"}
+SPECULATIVE_LEVELS = {"low", "medium", "high"}
+HYPOTHESIS_TYPES = {"evidence_supported", "evidence_inspired", "speculative_testable"}
 
 
 @dataclass
@@ -379,26 +383,167 @@ def _normalize_discovery_output(
     output.setdefault("research_goal_interpretation", prompt)
     output["creativity_level"] = creativity_level
     output["evidence_status"] = evidence_status
-    hypotheses = output.setdefault("generated_hypotheses", [])
-    if not isinstance(hypotheses, list):
-        output["generated_hypotheses"] = []
-    for hypothesis in output["generated_hypotheses"]:
-        if isinstance(hypothesis, dict):
-            hypothesis.setdefault("critic_review", "Pending critic review.")
-            hypothesis.setdefault("hypothesis_basis", "ai_generated_hypothesis")
-            hypothesis["source_ids"] = _validated_source_ids(
-                hypothesis.get("source_ids"),
-                evidence_items=evidence_items,
-            )
-            if hypothesis["source_ids"] and hypothesis["hypothesis_basis"] != "evidence_grounded":
-                hypothesis["hypothesis_basis"] = "evidence_grounded"
-            if hypothesis["hypothesis_basis"] == "evidence_grounded" and not hypothesis["source_ids"]:
-                hypothesis["hypothesis_basis"] = "ai_generated_hypothesis"
-            if hypothesis["hypothesis_basis"] != "evidence_grounded":
-                hypothesis["source_ids"] = []
+    output.pop("sources_used", None)
+    output["evidence_backed_claims"] = _normalize_evidence_backed_claims(
+        output.get("evidence_backed_claims"),
+        evidence_items=evidence_items,
+    )
+    output["ai_generated_reasoning"] = _normalize_ai_generated_reasoning(
+        output.get("ai_generated_reasoning")
+    )
+    output["generated_hypotheses"] = _normalize_hypotheses(
+        output.get("generated_hypotheses"),
+        evidence_items=evidence_items,
+        reasoning_ids=_reasoning_ids(output["ai_generated_reasoning"]),
+    )
+    output["unsupported_or_missing_evidence"] = _normalize_missing_evidence(
+        output.get("unsupported_or_missing_evidence")
+    )
     output.setdefault("overall_limitations", [])
     output.setdefault("suggested_next_steps", [])
     return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
+
+
+def _normalize_evidence_backed_claims(
+    claims: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(claims, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        source_ids = _validated_source_ids(claim.get("source_ids"), evidence_items=evidence_items)
+        if not source_ids:
+            continue
+        normalized.append(
+            {
+                "claim": str(claim.get("claim") or "").strip(),
+                "source_ids": source_ids,
+                "confidence": _allowed_value(
+                    claim.get("confidence"),
+                    allowed=CLAIM_CONFIDENCE_VALUES,
+                    fallback="low",
+                ),
+                "relevance_to_hypothesis": str(
+                    claim.get("relevance_to_hypothesis") or ""
+                ).strip(),
+            }
+        )
+    return [claim for claim in normalized if claim["claim"]]
+
+
+def _normalize_ai_generated_reasoning(reasoning_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(reasoning_items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(reasoning_items, start=1):
+        if not isinstance(item, dict):
+            continue
+        idea = str(item.get("idea") or "").strip()
+        if not idea:
+            continue
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"reasoning_{index}"),
+                "idea": idea,
+                "reasoning_type": _allowed_value(
+                    item.get("reasoning_type"),
+                    allowed=REASONING_TYPES,
+                    fallback="hypothesis",
+                ),
+                "speculative_level": _allowed_value(
+                    item.get("speculative_level"),
+                    allowed=SPECULATIVE_LEVELS,
+                    fallback="medium",
+                ),
+                "why_it_is_plausible": str(item.get("why_it_is_plausible") or "").strip(),
+                "what_would_validate_it": str(item.get("what_would_validate_it") or "").strip(),
+            }
+        )
+    return normalized
+
+
+def _normalize_hypotheses(
+    hypotheses: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+    reasoning_ids: set[str],
+) -> list[dict[str, Any]]:
+    if not isinstance(hypotheses, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for hypothesis in hypotheses:
+        if not isinstance(hypothesis, dict):
+            continue
+        supporting_source_ids = _validated_source_ids(
+            hypothesis.get("supporting_source_ids", hypothesis.get("source_ids")),
+            evidence_items=evidence_items,
+        )
+        ai_reasoning_ids = _validated_string_ids(
+            hypothesis.get("ai_reasoning_ids"),
+            allowed_ids=reasoning_ids,
+        )
+        hypothesis_type = _allowed_value(
+            hypothesis.get("hypothesis_type", hypothesis.get("hypothesis_basis")),
+            allowed=HYPOTHESIS_TYPES,
+            fallback="speculative_testable",
+        )
+        if supporting_source_ids and hypothesis_type == "speculative_testable":
+            hypothesis_type = "evidence_inspired"
+        if not supporting_source_ids and hypothesis_type == "evidence_supported":
+            hypothesis_type = "speculative_testable"
+        normalized.append(
+            {
+                "hypothesis": str(hypothesis.get("hypothesis") or "Untitled hypothesis").strip(),
+                "hypothesis_type": hypothesis_type,
+                "why_it_matters": str(hypothesis.get("why_it_matters") or "").strip(),
+                "possible_mechanism": str(hypothesis.get("possible_mechanism") or "").strip(),
+                "novelty_score": hypothesis.get("novelty_score", ""),
+                "impact_score": hypothesis.get("impact_score", ""),
+                "feasibility_score": hypothesis.get("feasibility_score", ""),
+                "evidence_strength": str(hypothesis.get("evidence_strength") or "weak").strip(),
+                "supporting_source_ids": supporting_source_ids,
+                "ai_reasoning_ids": ai_reasoning_ids,
+                "required_data": _string_list(hypothesis.get("required_data")),
+                "confounders": _string_list(hypothesis.get("confounders")),
+                "next_experiment": str(hypothesis.get("next_experiment") or "").strip(),
+                "critic_review": hypothesis.get("critic_review", "Pending critic review."),
+                "validation_needed": str(
+                    hypothesis.get("validation_needed")
+                    or "Independent validation is required before treating this as evidence."
+                ).strip(),
+            }
+        )
+    return normalized
+
+
+def _normalize_missing_evidence(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        gap = str(item.get("gap") or "").strip()
+        if not gap:
+            continue
+        normalized.append(
+            {
+                "gap": gap,
+                "why_it_matters": str(item.get("why_it_matters") or "").strip(),
+                "suggested_search_or_data_needed": str(
+                    item.get("suggested_search_or_data_needed") or ""
+                ).strip(),
+            }
+        )
+    return normalized
+
+
+def _reasoning_ids(reasoning_items: list[dict[str, Any]]) -> set[str]:
+    return {str(item["id"]) for item in reasoning_items if item.get("id")}
 
 
 def _apply_critic_reviews(
@@ -418,7 +563,7 @@ def _apply_critic_reviews(
             if isinstance(index, int) and 0 <= index < len(hypotheses) and isinstance(
                 hypotheses[index], dict
             ):
-                hypotheses[index]["critic_review"] = review
+                hypotheses[index]["critic_review"] = review.get("summary") or review
     synthesis["critic_summary"] = critic.get("overall_critique", "")
     return synthesis
 
@@ -505,20 +650,7 @@ def _sanitize_unapproved_source_claims(value: Any, *, evidence_items: list[Exter
 def _allowed_source_claims(evidence_items: list[ExternalEvidenceItem]) -> set[str]:
     allowed: set[str] = set()
     for item in evidence_items:
-        for raw_value in [
-            item.source_key,
-            item.title,
-            item.external_id,
-            item.doi,
-            item.url,
-            item.journal_or_venue,
-        ]:
-            if raw_value:
-                allowed.add(_normalize_claim(raw_value))
-        if item.source_type == "pubmed" and item.external_id:
-            allowed.add(_normalize_claim(f"PMID: {item.external_id}"))
-        for author in item.authors:
-            allowed.add(_normalize_claim(author))
+        allowed.add(_normalize_claim(item.source_key))
     return allowed
 
 
@@ -531,6 +663,23 @@ def _validated_source_ids(value: Any, *, evidence_items: list[ExternalEvidenceIt
         for source_id in (str(item) for item in value)
         if source_id in allowed_source_ids
     ]
+
+
+def _validated_string_ids(value: Any, *, allowed_ids: set[str]) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item_id for item_id in (str(item) for item in value) if item_id in allowed_ids]
+
+
+def _allowed_value(value: Any, *, allowed: set[str], fallback: str) -> str:
+    candidate = str(value or "").strip()
+    return candidate if candidate in allowed else fallback
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _remove_disallowed_source_fields(value: Any) -> Any:
@@ -597,7 +746,13 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
         f"**Research goal interpretation:** {output.get('research_goal_interpretation', '')}",
         f"**Creativity level:** {output.get('creativity_level', '')}",
         "",
-        "### Generated Hypotheses",
+        "### Evidence-Backed Findings",
+        *_render_evidence_backed_claims(output.get("evidence_backed_claims", [])),
+        "",
+        "### AI-Generated Research Ideas",
+        *_render_ai_generated_reasoning(output.get("ai_generated_reasoning", [])),
+        "",
+        "### Hypotheses",
     ]
     for index, hypothesis in enumerate(output.get("generated_hypotheses", []), start=1):
         if not isinstance(hypothesis, dict):
@@ -606,6 +761,7 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
             [
                 "",
                 f"#### {index}. {hypothesis.get('hypothesis', 'Untitled hypothesis')}",
+                f"- Type: {hypothesis.get('hypothesis_type', 'speculative_testable')}",
                 f"- Why it matters: {hypothesis.get('why_it_matters', '')}",
                 f"- Possible mechanism: {hypothesis.get('possible_mechanism', '')}",
                 (
@@ -615,16 +771,26 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
                     f"feasibility {hypothesis.get('feasibility_score', '')}"
                 ),
                 f"- Evidence strength: {hypothesis.get('evidence_strength', '')}",
-                f"- Basis: {hypothesis.get('hypothesis_basis', 'ai_generated_hypothesis')}",
-                f"- Source IDs: {', '.join(map(str, hypothesis.get('source_ids', []))) or 'none'}",
+                (
+                    "- Supporting source IDs: "
+                    f"{', '.join(map(str, hypothesis.get('supporting_source_ids', []))) or 'none'}"
+                ),
+                (
+                    "- AI reasoning IDs: "
+                    f"{', '.join(map(str, hypothesis.get('ai_reasoning_ids', []))) or 'none'}"
+                ),
                 f"- Required data: {', '.join(map(str, hypothesis.get('required_data', [])))}",
                 f"- Confounders: {', '.join(map(str, hypothesis.get('confounders', [])))}",
                 f"- Next experiment: {hypothesis.get('next_experiment', '')}",
                 f"- Critic review: {hypothesis.get('critic_review', '')}",
+                f"- Validation needed: {hypothesis.get('validation_needed', '')}",
             ]
         )
     lines.extend(
         [
+            "",
+            "### Missing Evidence / Gaps",
+            *_render_missing_evidence(output.get("unsupported_or_missing_evidence", [])),
             "",
             "### Sources Used",
             *_render_sources(output.get("sources_used", [])),
@@ -640,6 +806,61 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def _render_evidence_backed_claims(claims: Any) -> list[str]:
+    if not isinstance(claims, list) or not claims:
+        return ["- No evidence-backed claims were produced from returned sources."]
+    lines: list[str] = []
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        lines.append(
+            "- "
+            f"{claim.get('claim', '')} "
+            f"(confidence: {claim.get('confidence', 'low')}; "
+            f"source_ids: {', '.join(map(str, claim.get('source_ids', [])))})"
+        )
+        if claim.get("relevance_to_hypothesis"):
+            lines.append(f"  Relevance: {claim.get('relevance_to_hypothesis')}")
+    return lines or ["- No evidence-backed claims were produced from returned sources."]
+
+
+def _render_ai_generated_reasoning(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No AI-generated reasoning items were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.extend(
+            [
+                (
+                    "- "
+                    f"{item.get('id', 'reasoning')}: {item.get('idea', '')} "
+                    f"(type: {item.get('reasoning_type', '')}; "
+                    f"speculative level: {item.get('speculative_level', '')})"
+                ),
+                f"  Plausibility: {item.get('why_it_is_plausible', '')}",
+                f"  Validation: {item.get('what_would_validate_it', '')}",
+            ]
+        )
+    return lines or ["- No AI-generated reasoning items were produced."]
+
+
+def _render_missing_evidence(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No missing-evidence gaps were explicitly listed."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"- {item.get('gap', '')}")
+        if item.get("why_it_matters"):
+            lines.append(f"  Why it matters: {item.get('why_it_matters')}")
+        if item.get("suggested_search_or_data_needed"):
+            lines.append(f"  Needed: {item.get('suggested_search_or_data_needed')}")
+    return lines or ["- No missing-evidence gaps were explicitly listed."]
 
 
 def _render_sources(sources: Any) -> list[str]:

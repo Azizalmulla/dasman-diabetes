@@ -5,7 +5,12 @@ import { useParams, useRouter } from "next/navigation";
 
 import {
   AgentRun,
+  AiGeneratedReasoning,
+  DiscoveryFinalOutput,
+  EvidenceBackedClaim,
   EvidenceSource,
+  GeneratedHypothesis,
+  MissingEvidenceGap,
   Message,
   Workspace,
   apiRequest,
@@ -15,7 +20,9 @@ import {
 } from "@/lib/api";
 
 function evidenceOutput(run: AgentRun | null) {
-  const step = run?.steps.find((item) => item.agent_name === "external_evidence" || item.agent_name === "stub_evidence");
+  const step = run?.steps.find(
+    (item) => item.agent_name === "external_evidence" || item.agent_name === "stub_evidence",
+  );
   return step?.output_json ?? null;
 }
 
@@ -34,6 +41,31 @@ function toolWarnings(run: AgentRun | null): string[] {
 function evidenceStatus(run: AgentRun | null) {
   const output = evidenceOutput(run);
   return typeof output?.evidence_status === "string" ? output.evidence_status : "not run";
+}
+
+function finalOutput(run: AgentRun | null): Partial<DiscoveryFinalOutput> | null {
+  const step = run?.steps.find((item) => item.agent_name === "final_response");
+  return (step?.output_json as Partial<DiscoveryFinalOutput> | null) ?? null;
+}
+
+function evidenceBackedClaims(run: AgentRun | null): EvidenceBackedClaim[] {
+  const claims = finalOutput(run)?.evidence_backed_claims;
+  return Array.isArray(claims) ? claims : [];
+}
+
+function aiGeneratedReasoning(run: AgentRun | null): AiGeneratedReasoning[] {
+  const reasoning = finalOutput(run)?.ai_generated_reasoning;
+  return Array.isArray(reasoning) ? reasoning : [];
+}
+
+function generatedHypotheses(run: AgentRun | null): GeneratedHypothesis[] {
+  const hypotheses = finalOutput(run)?.generated_hypotheses;
+  return Array.isArray(hypotheses) ? hypotheses : [];
+}
+
+function missingEvidence(run: AgentRun | null): MissingEvidenceGap[] {
+  const gaps = finalOutput(run)?.unsupported_or_missing_evidence;
+  return Array.isArray(gaps) ? gaps : [];
 }
 
 export default function DiscoveryLabPage() {
@@ -132,8 +164,8 @@ export default function DiscoveryLabPage() {
           <p className="text-sm uppercase tracking-[0.25em] text-cyan-300">Discovery Lab</p>
           <h1 className="mt-3 text-4xl font-semibold">{workspace?.name ?? "Workspace"}</h1>
           <p className="mt-3 max-w-3xl text-slate-400">
-            Phase 2A Discovery Lab foundation. Real external evidence tools can query PubMed,
-            Semantic Scholar, and ClinicalTrials.gov when enabled by backend configuration.
+            Phase 2B Discovery Lab foundation. Real external evidence tools can query PubMed,
+            Semantic Scholar, and ClinicalTrials.gov, while GPT-5.5 remains the creative scientist.
           </p>
           <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
             No internal Dasman document RAG, imaging, OpenClaw, or broad RAG pipeline is used here.
@@ -226,14 +258,124 @@ export default function DiscoveryLabPage() {
         {latestRun ? (
           <section className="mt-8 grid gap-6 lg:grid-cols-2">
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-2xl font-semibold">Evidence-Backed Findings</h2>
+              {evidenceBackedClaims(latestRun).length ? (
+                <ol className="mt-4 space-y-3">
+                  {evidenceBackedClaims(latestRun).map((claim, index) => (
+                    <li
+                      className="rounded-xl bg-slate-950 p-4 text-sm"
+                      key={`${claim.claim}-${index}`}
+                    >
+                      <p className="text-slate-100">{claim.claim}</p>
+                      <p className="mt-2 text-xs text-cyan-200">
+                        Sources: {claim.source_ids.join(", ")} · Confidence: {claim.confidence}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        {claim.relevance_to_hypothesis}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No source-linked claims were produced.</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <h2 className="text-2xl font-semibold">AI-Generated Research Ideas</h2>
+              {aiGeneratedReasoning(latestRun).length ? (
+                <ol className="mt-4 space-y-3">
+                  {aiGeneratedReasoning(latestRun).map((item) => (
+                    <li className="rounded-xl bg-slate-950 p-4 text-sm" key={item.id}>
+                      <p className="font-medium text-slate-100">{item.idea}</p>
+                      <p className="mt-1 text-xs text-amber-200">
+                        {item.id} · {item.reasoning_type} · speculative: {item.speculative_level}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Plausible because: {item.why_it_is_plausible}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Validate with: {item.what_would_validate_it}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No AI-generated reasoning items were produced.</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 lg:col-span-2">
+              <h2 className="text-2xl font-semibold">Hypotheses</h2>
+              {generatedHypotheses(latestRun).length ? (
+                <ol className="mt-4 space-y-3">
+                  {generatedHypotheses(latestRun).map((hypothesis, index) => (
+                    <li
+                      className="rounded-xl bg-slate-950 p-4 text-sm"
+                      key={`${hypothesis.hypothesis}-${index}`}
+                    >
+                      <p className="font-medium text-slate-100">{hypothesis.hypothesis}</p>
+                      <p className="mt-1 text-xs text-amber-200">
+                        {hypothesis.hypothesis_type} · evidence: {hypothesis.evidence_strength}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Supporting sources:{" "}
+                        {hypothesis.supporting_source_ids.length
+                          ? hypothesis.supporting_source_ids.join(", ")
+                          : "none"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        AI reasoning:{" "}
+                        {hypothesis.ai_reasoning_ids.length
+                          ? hypothesis.ai_reasoning_ids.join(", ")
+                          : "none"}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Validation needed: {hypothesis.validation_needed}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No hypotheses were returned.</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 lg:col-span-2">
+              <h2 className="text-2xl font-semibold">Missing Evidence / Gaps</h2>
+              {missingEvidence(latestRun).length ? (
+                <ul className="mt-4 space-y-3">
+                  {missingEvidence(latestRun).map((gap, index) => (
+                    <li
+                      className="rounded-xl bg-slate-950 p-4 text-sm"
+                      key={`${gap.gap}-${index}`}
+                    >
+                      <p className="font-medium text-slate-100">{gap.gap}</p>
+                      <p className="mt-2 text-xs text-slate-400">{gap.why_it_matters}</p>
+                      <p className="mt-1 text-xs text-cyan-200">
+                        {gap.suggested_search_or_data_needed}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-4 text-sm text-slate-400">No explicit gaps were returned.</p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
               <h2 className="text-2xl font-semibold">Sources Used</h2>
               {evidenceSources(latestRun).length ? (
                 <ol className="mt-4 space-y-3">
                   {evidenceSources(latestRun).map((source, index) => (
-                    <li className="rounded-xl bg-slate-950 p-4 text-sm" key={`${source.source_type}-${source.external_id}-${index}`}>
+                    <li
+                      className="rounded-xl bg-slate-950 p-4 text-sm"
+                      key={`${source.source_type}-${source.external_id}-${index}`}
+                    >
                       <p className="font-medium text-slate-100">{source.title}</p>
                       <p className="mt-1 text-xs text-slate-400">
-                        {source.source_id} · {source.source_type} · {source.external_id ?? "no external id"} ·{" "}
+                        {source.source_id} · {source.source_type} ·{" "}
+                        {source.external_id ?? "no external id"} ·{" "}
                         {source.year_or_date ?? "date unavailable"}
                       </p>
                       {source.url ? (

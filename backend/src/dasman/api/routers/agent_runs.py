@@ -160,7 +160,7 @@ async def create_agent_run(
     if payload.mode != AgentRunMode.DISCOVERY_LAB:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only Discovery Lab runs are supported in Phase 2A",
+            detail="Only Discovery Lab runs are supported in Phase 2B",
         )
 
     now = datetime.now(UTC)
@@ -174,10 +174,10 @@ async def create_agent_run(
             "workflow": "discovery_lab",
             "evidence_status": "pending",
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
-            "notice": "Phase 2A Discovery Lab evidence foundation.",
+            "notice": "Phase 2B structured Discovery Lab evidence foundation.",
         },
         status=RunStatus.RUNNING,
-        model_profile="discovery_lab_phase_2a",
+        model_profile="discovery_lab_phase_2b",
         model_used=None,
         input_tokens=0,
         output_tokens=0,

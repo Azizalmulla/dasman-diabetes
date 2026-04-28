@@ -86,12 +86,43 @@ def test_discovery_output_removes_unreturned_source_claims() -> None:
         retrieved_at=datetime.now(UTC),
     )
     output = {
+        "evidence_backed_claims": [
+            {
+                "claim": "Returned source_id pubmed:12345 supports this factual claim.",
+                "source_ids": ["pubmed:12345", "pubmed:999999"],
+                "confidence": "medium",
+                "relevance_to_hypothesis": "It grounds the source-linked part.",
+            },
+            {
+                "claim": "This fake claim should be dropped.",
+                "source_ids": ["pubmed:999999"],
+                "confidence": "high",
+                "relevance_to_hypothesis": "No valid source.",
+            },
+        ],
+        "ai_generated_reasoning": [
+            {
+                "idea": "Use source-linked observation as a launch point for a mechanism.",
+                "reasoning_type": "mechanism",
+                "speculative_level": "medium",
+                "why_it_is_plausible": "It connects metabolic variability with tissue stress.",
+                "what_would_validate_it": "Prospective biomarker data.",
+            }
+        ],
         "generated_hypotheses": [
             {
                 "hypothesis": "Compare returned mechanisms with PMID: 999999 and 10.9999/fake.",
-                "why_it_matters": "Returned source PMID: 12345 remains allowed.",
-                "hypothesis_basis": "evidence_grounded",
-                "source_ids": ["pubmed:12345", "pubmed:999999"],
+                "why_it_matters": "Returned source pubmed:12345 remains allowed.",
+                "hypothesis_type": "evidence_supported",
+                "supporting_source_ids": ["pubmed:12345", "pubmed:999999"],
+                "ai_reasoning_ids": ["reasoning_1", "missing_reasoning"],
+            }
+        ],
+        "unsupported_or_missing_evidence": [
+            {
+                "gap": "No longitudinal validation source was returned.",
+                "why_it_matters": "The mechanism remains uncertain.",
+                "suggested_search_or_data_needed": "Longitudinal cohort data.",
             }
         ],
         "overall_limitations": [],
@@ -115,21 +146,43 @@ def test_discovery_output_removes_unreturned_source_claims() -> None:
     )
     assert "PMID: 999999" not in rendered
     assert "10.9999/fake" not in rendered
-    assert "PMID: 12345" in rendered
-    assert "Source IDs: pubmed:12345" in rendered
+    assert "pubmed:12345" in rendered
+    assert "Supporting source IDs: pubmed:12345" in rendered
     assert "pubmed:999999" not in rendered
+    assert "fake claim" not in rendered
+    assert "AI reasoning IDs: reasoning_1" in rendered
     assert "Returned diabetes paper" in rendered
 
 
-def test_no_external_sources_render_without_fake_citations() -> None:
+def test_no_external_sources_allow_speculative_reasoning_without_fake_citations() -> None:
     normalized = _normalize_discovery_output(
         {
+            "evidence_backed_claims": [
+                {
+                    "claim": "Fake evidence-backed claim should not survive.",
+                    "source_ids": ["pubmed:111111"],
+                    "confidence": "high",
+                    "relevance_to_hypothesis": "Invalid source.",
+                }
+            ],
+            "ai_generated_reasoning": [
+                {
+                    "idea": "A speculative but testable mechanism can still be proposed.",
+                    "reasoning_type": "mechanism",
+                    "speculative_level": "high",
+                    "why_it_is_plausible": "It is biologically coherent.",
+                    "what_would_validate_it": "Independent molecular and clinical data.",
+                }
+            ],
             "generated_hypotheses": [
                 {
                     "hypothesis": "Explore a mechanism without pretending a paper exists.",
-                    "why_it_matters": "No source should be cited as PMID: 111111.",
-                    "hypothesis_basis": "speculative_but_testable",
-                    "source_ids": ["pubmed:111111"],
+                    "why_it_matters": (
+                        "No source should be cited as PMID: 111111, NCT12345678, "
+                        "or https://example.org/fake."
+                    ),
+                    "hypothesis_type": "evidence_supported",
+                    "supporting_source_ids": ["pubmed:111111"],
                 }
             ],
             "overall_limitations": [],
@@ -149,10 +202,55 @@ def test_no_external_sources_render_without_fake_citations() -> None:
         }
     )
     assert "PMID: 111111" not in rendered
+    assert "NCT12345678" not in rendered
+    assert "https://example.org/fake" not in rendered
     assert "no_external_evidence_found" in rendered
-    assert "Basis: speculative_but_testable" in rendered
-    assert "Source IDs: none" in rendered
+    assert "Fake evidence-backed claim" not in rendered
+    assert "speculative but testable mechanism" in rendered
+    assert "Type: speculative_testable" in rendered
+    assert "Supporting source IDs: none" in rendered
     assert "No external sources were used." in rendered
+
+
+def test_llm_sources_used_are_discarded_before_backend_owned_rendering() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="semantic_scholar",
+        source_name="Semantic Scholar",
+        title="Backend-owned source",
+        external_id="paper-1",
+        retrieved_at=datetime.now(UTC),
+    )
+    normalized = _normalize_discovery_output(
+        {
+            "sources_used": [
+                {
+                    "source_id": "semantic_scholar:fake-paper",
+                    "title": "Fake LLM source",
+                }
+            ],
+            "generated_hypotheses": [
+                {
+                    "hypothesis": "A source-free creative hypothesis.",
+                    "hypothesis_type": "speculative_testable",
+                }
+            ],
+        },
+        prompt="diabetes",
+        creativity_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+
+    assert "sources_used" not in normalized
+    rendered = render_discovery_markdown(
+        {
+            **normalized,
+            "sources_used": [returned_source.to_dict()],
+            "tool_warnings": [],
+        }
+    )
+    assert "Fake LLM source" not in rendered
+    assert "Backend-owned source" in rendered
 
 
 def test_evidence_status_changes_for_real_and_partial_results() -> None:
