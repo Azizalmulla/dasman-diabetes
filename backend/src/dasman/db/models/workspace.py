@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Enum, ForeignKey, Index, String, UniqueConstraint
+from datetime import datetime
+
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -88,3 +90,37 @@ class WorkspaceMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     workspace: Mapped["Workspace"] = relationship(back_populates="members")
+
+
+class WorkspaceResearchState(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "workspace_research_state"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", name="uq_workspace_research_state_workspace_id"),
+        Index("ix_workspace_research_state_workspace_updated", "workspace_id", "updated_at"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    current_research_goal: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active_hypotheses_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    evidence_map_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    mechanisms_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    artifacts_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    strongest_direction_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    open_questions_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    next_steps_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

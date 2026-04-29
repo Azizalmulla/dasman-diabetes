@@ -98,11 +98,11 @@ IMAGING_LIMITATION = (
     "does not establish a person-specific condition, and does not provide treatment advice."
 )
 PDF_LIMITATION = (
-    "PDF Intelligence uses direct model file input for explicit document analysis. It may miss "
+    "File Intelligence uses direct model file input for explicit document analysis. It may miss "
     "content, figures, tables, formatting details, or page-specific nuance; expert review is required."
 )
 COMBINED_ATTACHMENT_LIMITATION = (
-    "Combined Attachment Intelligence synthesizes explicit attachments in one model call. PDFs "
+    "Combined Attachment Intelligence synthesizes explicit attachments in one model call. Documents "
     "and images are model inputs; datasets are represented only by profiles or summaries, never "
     "raw full rows. Findings may be incomplete and require expert review."
 )
@@ -1271,7 +1271,7 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
                 extra={"agent_run_id": str(agent_run.id)},
             )
             step.status = StepStatus.FAILED
-            step.error = "PDF analysis could not be completed. Review provider configuration."
+            step.error = "File analysis could not be completed. Review provider configuration."
             step.finished_at = datetime.now(UTC)
             raise
         step.output_json = output
@@ -3353,7 +3353,7 @@ def render_imaging_markdown(output: dict[str, Any]) -> str:
 
 def render_pdf_markdown(output: dict[str, Any]) -> str:
     lines = [
-        "## PDF Intelligence Result",
+        "## File Intelligence Result",
         "",
         "### Files",
         *[f"- {item}" for item in output.get("file_names", [])],

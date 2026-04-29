@@ -97,7 +97,7 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
   if (sortedItems.length === 0) {
     return (
       <p className="text-sm text-text-secondary">
-        Attach or upload datasets, images, and PDFs to see them here.
+        Attach or upload datasets, images, PDFs, and documents to see them here.
       </p>
     );
   }
@@ -158,9 +158,10 @@ function imageToItem(image: ImageRecord): FilePanelItem {
 }
 
 function fileToItem(file: WorkspaceFile): FilePanelItem {
+  const isPdf = file.mime === "application/pdf" || file.filename?.toLowerCase().endsWith(".pdf");
   return {
-    kind: "pdf",
-    label: file.filename ?? "research-file.pdf",
+    kind: isPdf ? "pdf" : "file",
+    label: file.filename ?? "research-file",
     file_id: file.id,
     mime: file.mime,
     created_at: file.created_at,

@@ -559,7 +559,7 @@ export type WorkspaceFile = {
 };
 
 export type ChatAttachment = {
-  kind: "dataset" | "image" | "pdf";
+  kind: "dataset" | "image" | "pdf" | "file";
   label: string;
   file_id: string;
   mime: string;

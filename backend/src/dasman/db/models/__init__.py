@@ -21,7 +21,7 @@ from dasman.db.models.user import (
     User,
     UserRole,
 )
-from dasman.db.models.workspace import Workspace, WorkspaceMember
+from dasman.db.models.workspace import Workspace, WorkspaceMember, WorkspaceResearchState
 
 __all__ = [
     "AgentRun",
@@ -48,4 +48,5 @@ __all__ = [
     "UserRole",
     "Workspace",
     "WorkspaceMember",
+    "WorkspaceResearchState",
 ]

@@ -53,6 +53,7 @@ from dasman.db.session import get_db_session
 from dasman.evidence.adapters import ExternalEvidenceToolset, build_default_evidence_toolset
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
+from dasman.memory.extractor import update_memory_from_discovery_lab
 from dasman.storage.local import local_path_from_storage_uri
 from dasman.vision.provider import VisionProvider
 from dasman.vision.registry import build_vision_provider
@@ -247,6 +248,8 @@ async def create_agent_run(
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
     notice = _notice_for_mode(payload.mode)
+    original_user_prompt = _option_text(payload, "original_user_prompt") or payload.prompt
+    resolved_prompt = _option_text(payload, "resolved_prompt") or payload.prompt
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -256,6 +259,8 @@ async def create_agent_run(
         creativity_level=payload.creativity_level,
         input_json={
             "prompt": payload.prompt,
+            "original_user_prompt": original_user_prompt,
+            "resolved_prompt": resolved_prompt,
             "workflow": workflow,
             "evidence_status": "pending",
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
@@ -279,7 +284,7 @@ async def create_agent_run(
         workspace_id=workspace_id,
         author_id=current_user.id,
         role=MessageRole.USER,
-        content_md=payload.prompt.strip(),
+        content_md=original_user_prompt.strip(),
         agent_run_id=agent_run.id,
     )
     db.add(user_message)
@@ -453,6 +458,28 @@ async def create_agent_run(
                 creativity_level=payload.creativity_level.value,
             )
             content_md = render_discovery_markdown(final_output)
+            await update_memory_from_discovery_lab(
+                db,
+                workspace_id=workspace_id,
+                agent_run=agent_run,
+                final_output=final_output,
+                original_user_prompt=original_user_prompt,
+                resolved_prompt=resolved_prompt,
+            )
+            await write_audit_log(
+                db,
+                action="workspace_research_state.update",
+                actor_kind="system",
+                actor_user_id=current_user.id,
+                entity_type="workspace",
+                entity_id=workspace_id,
+                metadata={
+                    "workspace_id": str(workspace_id),
+                    "agent_run_id": str(agent_run.id),
+                    "source_workflow": "discovery_lab",
+                },
+                request=request,
+            )
         assistant_message = Message(
             workspace_id=workspace_id,
             author_id=None,
@@ -697,6 +724,16 @@ def _option_list(payload: AgentRunCreateRequest, key: str) -> list:
     return []
 
 
+def _option_text(payload: AgentRunCreateRequest, key: str) -> str | None:
+    if not isinstance(payload.options, dict):
+        return None
+    value = payload.options.get(key)
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
 def _uuid_from_value(value: object, *, field_name: str) -> UUID:
     try:
         return UUID(str(value))
@@ -905,7 +942,7 @@ async def _pdf_payloads_for_agent_run(
     if not file_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="PDF Intelligence requires options.file_ids",
+            detail="File Intelligence requires options.file_ids",
         )
     payloads: list[dict] = []
     for file_id in file_ids:
@@ -915,14 +952,13 @@ async def _pdf_payloads_for_agent_run(
             file_record is None
             or file_record.workspace_id != workspace_id
             or file_record.kind != FileKind.RESEARCH_FILE
-            or file_record.mime not in {"application/pdf", "application/octet-stream"}
         ):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PDF not found")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
         payloads.append(
             {
                 "file_id": str(file_record.id),
                 "filename": _filename_from_storage_uri(file_record.storage_uri),
-                "mime": "application/pdf",
+                "mime": file_record.mime,
                 "size_bytes": file_record.size_bytes,
                 "local_path": local_path_from_storage_uri(
                     storage_root=settings.local_storage_root,

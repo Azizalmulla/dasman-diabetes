@@ -30,8 +30,8 @@ from dasman.storage.local import local_path_from_storage_uri, save_workspace_fil
 
 router = APIRouter(tags=["images"])
 
-ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
-ALLOWED_IMAGE_MIME_TYPES = {"image/png", "image/jpeg"}
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+ALLOWED_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -208,7 +208,7 @@ def _validate_image_upload(upload: UploadFile) -> None:
     if suffix not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only PNG and JPG/JPEG images are supported in Phase 4A",
+            detail="Only PNG, JPG/JPEG, and WEBP images are supported",
         )
     content_type = upload.content_type or ""
     if content_type and content_type not in ALLOWED_IMAGE_MIME_TYPES:

@@ -93,7 +93,7 @@ export function ChatComposer({
                 id={inputId}
                 type="file"
                 multiple
-                accept=".csv,.xls,.xlsx,.png,.jpg,.jpeg,.pdf,text/csv,application/pdf,image/png,image/jpeg,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept={SUPPORTED_ATTACHMENT_ACCEPT}
                 className="sr-only"
                 disabled={disabled || uploading}
                 onChange={(event) => {
@@ -106,10 +106,12 @@ export function ChatComposer({
               />
               <label
                 htmlFor={inputId}
-                className="cursor-pointer rounded-md border border-line bg-card px-2 py-1 text-xs text-text hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
+                className="flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-text hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
                 aria-disabled={disabled || uploading}
+                title="Attach files"
               >
-                {uploading ? "Uploading…" : "Attach"}
+                <PaperclipIcon />
+                <span>{uploading ? "Uploading…" : "Attach"}</span>
               </label>
             </div>
             <div className="flex items-center gap-2">
@@ -129,5 +131,72 @@ export function ChatComposer({
         </div>
       </div>
     </form>
+  );
+}
+
+const SUPPORTED_ATTACHMENT_ACCEPT = [
+  ".csv",
+  ".xls",
+  ".xlsx",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".pdf",
+  ".txt",
+  ".md",
+  ".json",
+  ".html",
+  ".xml",
+  ".doc",
+  ".docx",
+  ".rtf",
+  ".odt",
+  ".ppt",
+  ".pptx",
+  ".py",
+  ".js",
+  ".ts",
+  ".css",
+  ".java",
+  ".c",
+  ".cpp",
+  ".cs",
+  ".rb",
+  ".php",
+  ".sh",
+  ".tex",
+  ".yaml",
+  ".yml",
+  ".toml",
+  "text/*",
+  "application/pdf",
+  "application/json",
+  "application/xml",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+].join(",");
+
+function PaperclipIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+    >
+      <path d="m21.4 11.6-8.5 8.5a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />
+    </svg>
   );
 }

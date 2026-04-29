@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import mimetypes
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -29,8 +30,66 @@ from dasman.storage.local import save_workspace_file
 
 router = APIRouter(tags=["files"])
 
-ALLOWED_RESEARCH_FILE_EXTENSIONS = {".pdf"}
-ALLOWED_RESEARCH_FILE_MIME_TYPES = {"application/pdf", "application/octet-stream"}
+ALLOWED_RESEARCH_FILE_EXTENSIONS = {
+    ".pdf",
+    ".txt",
+    ".md",
+    ".json",
+    ".html",
+    ".htm",
+    ".xml",
+    ".doc",
+    ".docx",
+    ".rtf",
+    ".odt",
+    ".ppt",
+    ".pptx",
+    ".py",
+    ".js",
+    ".ts",
+    ".css",
+    ".java",
+    ".c",
+    ".cpp",
+    ".cs",
+    ".rb",
+    ".php",
+    ".sh",
+    ".tex",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".srt",
+}
+ALLOWED_RESEARCH_FILE_MIME_TYPES = {
+    "application/msword",
+    "application/octet-stream",
+    "application/pdf",
+    "application/rtf",
+    "application/json",
+    "application/xml",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/css",
+    "text/html",
+    "text/javascript",
+    "text/markdown",
+    "text/plain",
+    "text/rtf",
+    "text/xml",
+    "text/x-c",
+    "text/x-c++",
+    "text/x-csharp",
+    "text/x-java",
+    "text/x-php",
+    "text/x-python",
+    "text/x-ruby",
+    "text/x-sh",
+    "text/x-tex",
+    "text/yaml",
+}
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -95,16 +154,17 @@ async def upload_research_file(
     storage_uri, sha256 = save_workspace_file(
         storage_root=settings.local_storage_root,
         workspace_id=workspace_id,
-        filename=upload.filename or "research-file.pdf",
+        filename=upload.filename or "research-file",
         content=content,
     )
+    mime = upload.content_type or mimetypes.guess_type(upload.filename or "")[0]
     file_record = File(
         id=uuid4(),
         workspace_id=workspace_id,
         uploaded_by=current_user.id,
         kind=FileKind.RESEARCH_FILE,
         storage_uri=storage_uri,
-        mime=upload.content_type or "application/pdf",
+        mime=mime or "application/octet-stream",
         size_bytes=len(content),
         sha256=sha256,
     )
@@ -136,10 +196,14 @@ def _validate_research_file_upload(upload: UploadFile) -> None:
     if suffix not in ALLOWED_RESEARCH_FILE_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only PDF files are supported for storage-only uploads",
+            detail="Unsupported file type",
         )
     content_type = upload.content_type or ""
-    if content_type and content_type not in ALLOWED_RESEARCH_FILE_MIME_TYPES:
+    if (
+        content_type
+        and content_type not in ALLOWED_RESEARCH_FILE_MIME_TYPES
+        and not content_type.startswith("text/")
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unsupported file type",

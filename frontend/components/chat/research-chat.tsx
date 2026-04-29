@@ -49,12 +49,13 @@ const MODE_LABEL: Record<string, string> = {
   report_builder: "Report Builder",
   dataset_explorer: "Dataset Explorer",
   imaging_assistant: "Imaging Assistant",
-  pdf_intelligence: "PDF Intelligence",
+  pdf_intelligence: "File Intelligence",
   combined_attachment_intelligence: "Combined Attachment Intelligence",
 };
 
 const MAX_ATTACHMENTS = 5;
 const MAX_TOTAL_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+const LOCAL_TURNS_STORAGE_PREFIX = "dasman.chat.localTurns.";
 
 export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
@@ -98,6 +99,18 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       setLoadError(err instanceof Error ? err.message : "Could not load messages");
     }
   }, [router, workspaceId]);
+
+  useEffect(() => {
+    const stored = loadLocalTurns(workspaceId);
+    if (stored.length) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLocalTurns(stored);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    saveLocalTurns(workspaceId, localTurns);
+  }, [localTurns, workspaceId]);
 
   useEffect(() => {
     // Initial fetch on mount — calling setState from the resolved promise is the intended pattern.
@@ -268,14 +281,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
               ))}
               {pendingPrompt ? (
                 <>
-                  <article className="space-y-1">
-                    <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
-                      You
-                    </p>
-                    <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text">
-                      {pendingPrompt}
-                    </div>
-                  </article>
+                  <ChatMessage message={{ role: "user", content_md: pendingPrompt }} />
                   <PendingAssistantMessage label={pendingAssistantLabel ?? "Working…"} />
                 </>
               ) : null}
@@ -315,7 +321,10 @@ async function uploadAttachment({
 }): Promise<ChatAttachment> {
   const name = file.name || "attachment";
   const lower = name.toLowerCase();
-  if (file.type.startsWith("image/") || /\.(png|jpe?g)$/.test(lower)) {
+  if (
+    ["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+    /\.(png|jpe?g|webp)$/.test(lower)
+  ) {
     const response = await apiUpload<{ image: ImageRecord }>(
       `/api/workspaces/${workspaceId}/images/upload`,
       file,
@@ -368,7 +377,23 @@ async function uploadAttachment({
       size_bytes: response.file.size_bytes,
     };
   }
-  throw new Error("Unsupported attachment type. Use PNG/JPEG, CSV/Excel, or PDF.");
+  if (isSupportedModelFile(file)) {
+    const response = await apiUpload<{ file: WorkspaceFile }>(
+      `/api/workspaces/${workspaceId}/files/upload`,
+      file,
+      { token },
+    );
+    return {
+      kind: "file",
+      label: response.file.filename ?? name,
+      file_id: response.file.id,
+      mime: response.file.mime,
+      size_bytes: response.file.size_bytes,
+    };
+  }
+  throw new Error(
+    "Unsupported attachment type. Use images, PDFs, documents, text/code files, or datasets.",
+  );
 }
 
 function attachmentPayload(attachments: ChatAttachment[]) {
@@ -378,13 +403,63 @@ function attachmentPayload(attachments: ChatAttachment[]) {
   return {
     attachments: attachments.map((attachment) => ({
       id: attachment.dataset_id ?? attachment.image_id ?? attachment.file_id,
-      type: attachment.kind,
+      type: attachment.kind === "file" ? "other" : attachment.kind,
       filename: attachment.label,
       mime: attachment.mime,
       size_bytes: attachment.size_bytes,
       file_id: attachment.file_id,
     })),
   };
+}
+
+function isSupportedModelFile(file: File) {
+  const lower = (file.name || "").toLowerCase();
+  return /\.(txt|md|json|html?|xml|docx?|rtf|odt|pptx?|py|js|ts|css|java|c|cpp|cs|rb|php|sh|tex|ya?ml|toml|srt)$/.test(
+    lower,
+  );
+}
+
+function localTurnsStorageKey(workspaceId: string) {
+  return `${LOCAL_TURNS_STORAGE_PREFIX}${workspaceId}`;
+}
+
+function loadLocalTurns(workspaceId: string): LocalTurn[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(localTurnsStorageKey(workspaceId)) ?? "[]");
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(isLocalTurn).slice(-50);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalTurns(workspaceId: string, turns: LocalTurn[]) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const key = localTurnsStorageKey(workspaceId);
+  if (!turns.length) {
+    window.localStorage.removeItem(key);
+    return;
+  }
+  window.localStorage.setItem(key, JSON.stringify(turns.slice(-50)));
+}
+
+function isLocalTurn(value: unknown): value is LocalTurn {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const turn = value as Partial<LocalTurn>;
+  return (
+    typeof turn.id === "string" &&
+    (turn.role === "user" || turn.role === "assistant") &&
+    typeof turn.content_md === "string"
+  );
 }
 
 function dedupeAttachments(attachments: ChatAttachment[]) {

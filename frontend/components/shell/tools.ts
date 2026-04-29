@@ -15,7 +15,7 @@ export const TOOLS: Array<{ id: ToolId; label: string }> = [
   { id: "novelty", label: "Novelty Radar" },
   { id: "datasets", label: "Dataset Explorer" },
   { id: "imaging", label: "Imaging Assistant" },
-  { id: "pdf-intelligence", label: "PDF Intelligence" },
+  { id: "pdf-intelligence", label: "File Intelligence" },
   { id: "combined-attachments", label: "Combined Attachments" },
   { id: "experiment-design", label: "Experiment Designer" },
   { id: "reports", label: "Report Builder" },

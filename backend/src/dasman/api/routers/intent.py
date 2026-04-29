@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -22,6 +23,7 @@ from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
+from dasman.memory.workspace_context import WorkspaceContextBuilder, resolve_followup_prompt
 from dasman.schemas.intent import (
     IntentClassifyRequest,
     IntentClassifyResponse,
@@ -63,10 +65,16 @@ async def classify_workflow_intent(
     attachments = await _validated_attachments(
         db, payload=payload, workspace_id=workspace.id, settings=settings
     )
+    memory_context = await WorkspaceContextBuilder(db).build(workspace.id)
+    resolved_prompt = resolve_followup_prompt(payload.prompt, memory_context)
 
     if payload.forced_tool is not None:
         response = await _response_for_forced_tool(
-            db, payload=payload, workspace=workspace, attachments=attachments
+            db,
+            payload=payload,
+            workspace=workspace,
+            attachments=attachments,
+            resolved_prompt=resolved_prompt,
         )
     else:
         response = await _response_for_router(
@@ -74,6 +82,8 @@ async def classify_workflow_intent(
             payload=payload,
             workspace=workspace,
             attachments=attachments,
+            memory_context=memory_context,
+            resolved_prompt=resolved_prompt,
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
         )
@@ -90,6 +100,9 @@ async def classify_workflow_intent(
             "confidence": response.confidence.value,
             "missing_inputs": response.missing_inputs,
             "has_suggested_run": response.suggested_run is not None,
+            "memory_context_used": memory_context.get("research_state", {}).get("has_memory")
+            is True,
+            "prompt_was_resolved": resolved_prompt != payload.prompt.strip(),
         },
         request=request,
     )
@@ -103,6 +116,8 @@ async def _response_for_router(
     payload: IntentClassifyRequest,
     workspace: Workspace,
     attachments: list[IntentAttachmentItem],
+    memory_context: dict,
+    resolved_prompt: str,
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
@@ -114,8 +129,9 @@ async def _response_for_router(
             tool=IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE,
             confidence=IntentConfidence.HIGH,
             rationale="Mixed attachments with broad synthesis request.",
-            arguments={"prompt": payload.prompt},
+            arguments={"prompt": resolved_prompt},
             attachments=attachments,
+            resolved_prompt=resolved_prompt,
             router_model=None,
         )
 
@@ -123,9 +139,16 @@ async def _response_for_router(
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
-            prompt=_router_prompt_with_attachment_metadata(payload.prompt, attachments),
+            prompt=_router_prompt_with_context(
+                original_prompt=payload.prompt,
+                resolved_prompt=resolved_prompt,
+                attachments=attachments,
+                memory_context=memory_context,
+            ),
         )
         normalized = normalize_router_payload(raw, original_prompt=payload.prompt)
+        if resolved_prompt != payload.prompt.strip():
+            normalized["arguments"]["prompt"] = resolved_prompt
     except (IntentRouterError, KeyError):
         return _clarification_response(
             question="I’m not sure which research workflow fits this request. Should I generate ideas, review literature, assess novelty, design a study, or write a report?",
@@ -142,6 +165,7 @@ async def _response_for_router(
         rationale=normalized["rationale"],
         arguments=normalized["arguments"],
         attachments=attachments,
+        resolved_prompt=resolved_prompt,
         router_model=router_model,
     )
 
@@ -152,8 +176,9 @@ async def _response_for_forced_tool(
     payload: IntentClassifyRequest,
     workspace: Workspace,
     attachments: list[IntentAttachmentItem],
+    resolved_prompt: str,
 ) -> IntentClassifyResponse:
-    arguments: dict = {"prompt": payload.prompt.strip()}
+    arguments: dict = {"prompt": resolved_prompt}
     return await _validated_response(
         db,
         workspace=workspace,
@@ -163,6 +188,7 @@ async def _response_for_forced_tool(
         rationale="Manual tool override.",
         arguments=arguments,
         attachments=attachments,
+        resolved_prompt=resolved_prompt,
         router_model=None,
     )
 
@@ -177,6 +203,7 @@ async def _validated_response(
     rationale: str,
     arguments: dict,
     attachments: list[IntentAttachmentItem],
+    resolved_prompt: str,
     router_model: str | None,
 ) -> IntentClassifyResponse:
     if confidence == IntentConfidence.LOW and tool != IntentTool.ASK_CLARIFICATION:
@@ -194,7 +221,7 @@ async def _validated_response(
             router_model=router_model,
         )
 
-    prompt = str(arguments.get("prompt") or payload.prompt).strip()
+    prompt = str(arguments.get("prompt") or resolved_prompt or payload.prompt).strip()
     if not prompt:
         return _clarification_response(
             question="What would you like the workstation to work on?",
@@ -232,7 +259,11 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.DATASET_EXPLORER.value,
                 prompt=prompt,
-                options={"dataset_id": str(dataset_id), "dataset_ids": [str(dataset_id)]},
+                options=_memory_options(
+                    payload.prompt,
+                    prompt,
+                    {"dataset_id": str(dataset_id), "dataset_ids": [str(dataset_id)]},
+                ),
             ),
             router_model=router_model,
         )
@@ -258,24 +289,32 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.IMAGING_ASSISTANT.value,
                 prompt=prompt,
-                options={"image_ids": [str(image_id) for image_id in image_ids]},
+                options=_memory_options(
+                    payload.prompt,
+                    prompt,
+                    {"image_ids": [str(image_id) for image_id in image_ids]},
+                ),
             ),
             router_model=router_model,
         )
 
     if tool == IntentTool.PDF_INTELLIGENCE:
-        pdf_attachments = [item for item in attachments if item.type == IntentAttachmentType.PDF]
-        file_ids = [item.id for item in pdf_attachments]
+        file_attachments = [
+            item
+            for item in attachments
+            if item.type in {IntentAttachmentType.PDF, IntentAttachmentType.OTHER}
+        ]
+        file_ids = [item.id for item in file_attachments]
         file_id = payload.attached.file_id or _uuid_or_none(arguments.get("file_id"))
         if file_id and file_id not in file_ids:
-            await _ensure_pdf_in_workspace(db, workspace_id=workspace.id, file_id=file_id)
+            await _ensure_input_file_in_workspace(db, workspace_id=workspace.id, file_id=file_id)
             file_ids = [file_id]
         if not file_ids:
             return _clarification_response(
-                question="Please attach one or more PDFs before I run PDF Intelligence.",
+                question="Please attach one or more PDFs, documents, or text files before I run file intelligence.",
                 rationale=rationale,
                 router_model=router_model,
-                missing_inputs=["pdf"],
+                missing_inputs=["file"],
             )
         return IntentClassifyResponse(
             intent=tool,
@@ -284,18 +323,26 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.PDF_INTELLIGENCE.value,
                 prompt=prompt,
-                options={"file_ids": [str(file_id) for file_id in file_ids]},
+                options=_memory_options(
+                    payload.prompt,
+                    prompt,
+                    {"file_ids": [str(file_id) for file_id in file_ids]},
+                ),
             ),
             router_model=router_model,
         )
 
     if tool == IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE:
-        pdf_ids = [item.id for item in attachments if item.type == IntentAttachmentType.PDF]
+        file_ids = [
+            item.id
+            for item in attachments
+            if item.type in {IntentAttachmentType.PDF, IntentAttachmentType.OTHER}
+        ]
         image_ids = [item.id for item in attachments if item.type == IntentAttachmentType.IMAGE]
         dataset_ids = [item.id for item in attachments if item.type == IntentAttachmentType.DATASET]
-        if not pdf_ids and not image_ids and not dataset_ids:
+        if not file_ids and not image_ids and not dataset_ids:
             return _clarification_response(
-                question="Please attach PDFs, images, or datasets before I run combined attachment analysis.",
+                question="Please attach files, images, or datasets before I run combined attachment analysis.",
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["attachments"],
@@ -314,11 +361,15 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE.value,
                 prompt=prompt,
-                options={
-                    "file_ids": [str(file_id) for file_id in pdf_ids],
-                    "image_ids": [str(image_id) for image_id in image_ids],
-                    "dataset_ids": [str(dataset_id) for dataset_id in dataset_ids],
-                },
+                options=_memory_options(
+                    payload.prompt,
+                    prompt,
+                    {
+                        "file_ids": [str(file_id) for file_id in file_ids],
+                        "image_ids": [str(image_id) for image_id in image_ids],
+                        "dataset_ids": [str(dataset_id) for dataset_id in dataset_ids],
+                    },
+                ),
             ),
             router_model=router_model,
         )
@@ -328,6 +379,7 @@ async def _validated_response(
         confidence=confidence,
         rationale=rationale,
         prompt=prompt,
+        original_prompt=payload.prompt,
         arguments=arguments,
         router_model=router_model,
     )
@@ -339,6 +391,7 @@ def _text_tool_response(
     confidence: IntentConfidence,
     rationale: str,
     prompt: str,
+    original_prompt: str,
     arguments: dict,
     router_model: str | None,
 ) -> IntentClassifyResponse:
@@ -351,6 +404,7 @@ def _text_tool_response(
                 mode=AgentRunMode.DISCOVERY_LAB.value,
                 creativity_level=_allowed(arguments.get("creativity_level"), {"conservative", "balanced", "wild"}, "balanced"),
                 prompt=prompt,
+                options=_memory_options(original_prompt, prompt),
             ),
             router_model=router_model,
         )
@@ -362,20 +416,24 @@ def _text_tool_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.LITERATURE_INTELLIGENCE.value,
                 prompt=prompt,
-                options={
-                    "focus_area": _allowed(
-                        arguments.get("focus_area"),
-                        {
+                options=_memory_options(
+                    original_prompt,
+                    prompt,
+                    {
+                        "focus_area": _allowed(
+                            arguments.get("focus_area"),
+                            {
+                                "broad_overview",
+                                "recent_evidence",
+                                "contradictions",
+                                "research_gaps",
+                                "clinical_trials_landscape",
+                                "gcc_kuwait_relevance",
+                            },
                             "broad_overview",
-                            "recent_evidence",
-                            "contradictions",
-                            "research_gaps",
-                            "clinical_trials_landscape",
-                            "gcc_kuwait_relevance",
-                        },
-                        "broad_overview",
-                    )
-                },
+                        )
+                    },
+                ),
             ),
             router_model=router_model,
         )
@@ -388,6 +446,7 @@ def _text_tool_response(
                 mode=AgentRunMode.NOVELTY_RADAR.value,
                 creativity_level=_allowed(arguments.get("strictness_level"), {"conservative", "balanced", "wild"}, "balanced"),
                 prompt=prompt,
+                options=_memory_options(original_prompt, prompt),
             ),
             router_model=router_model,
         )
@@ -399,13 +458,17 @@ def _text_tool_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.EXPERIMENT_DESIGNER.value,
                 prompt=prompt,
-                options={
-                    "study_preference": _allowed(
-                        arguments.get("study_preference"),
-                        {"observational", "retrospective", "prospective", "pilot", "let_ai_choose"},
-                        "let_ai_choose",
-                    )
-                },
+                options=_memory_options(
+                    original_prompt,
+                    prompt,
+                    {
+                        "study_preference": _allowed(
+                            arguments.get("study_preference"),
+                            {"observational", "retrospective", "prospective", "pilot", "let_ai_choose"},
+                            "let_ai_choose",
+                        )
+                    },
+                ),
             ),
             router_model=router_model,
         )
@@ -417,21 +480,25 @@ def _text_tool_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.REPORT_BUILDER.value,
                 prompt=prompt,
-                options={
-                    "report_type": _allowed(
-                        arguments.get("report_type"),
-                        {
+                options=_memory_options(
+                    original_prompt,
+                    prompt,
+                    {
+                        "report_type": _allowed(
+                            arguments.get("report_type"),
+                            {
+                                "research_proposal",
+                                "study_design_report",
+                                "literature_intelligence_brief",
+                                "novelty_assessment_report",
+                                "executive_summary",
+                                "conference_abstract",
+                                "internal_research_memo",
+                            },
                             "research_proposal",
-                            "study_design_report",
-                            "literature_intelligence_brief",
-                            "novelty_assessment_report",
-                            "executive_summary",
-                            "conference_abstract",
-                            "internal_research_memo",
-                        },
-                        "research_proposal",
-                    )
-                },
+                        )
+                    },
+                ),
             ),
             router_model=router_model,
         )
@@ -495,8 +562,10 @@ async def _validated_attachments(
             )
         elif attachment.type == IntentAttachmentType.IMAGE:
             await _ensure_image_in_workspace(db, workspace_id=workspace_id, image_id=attachment.id)
-        elif attachment.type == IntentAttachmentType.PDF:
-            await _ensure_pdf_in_workspace(db, workspace_id=workspace_id, file_id=attachment.id)
+        elif attachment.type in {IntentAttachmentType.PDF, IntentAttachmentType.OTHER}:
+            await _ensure_input_file_in_workspace(
+                db, workspace_id=workspace_id, file_id=attachment.id
+            )
         else:
             await _ensure_file_in_workspace(db, workspace_id=workspace_id, file_id=attachment.id)
     return attachments
@@ -567,11 +636,19 @@ async def _legacy_attachment_items(
     return []
 
 
-def _router_prompt_with_attachment_metadata(
-    prompt: str, attachments: list[IntentAttachmentItem]
+def _router_prompt_with_context(
+    *,
+    original_prompt: str,
+    resolved_prompt: str,
+    attachments: list[IntentAttachmentItem],
+    memory_context: dict,
 ) -> str:
-    if not attachments:
-        return prompt
+    metadata = []
+    memory_payload = {
+        "original_user_prompt": original_prompt.strip(),
+        "resolved_prompt": resolved_prompt.strip(),
+        "workspace_research_memory": memory_context,
+    }
     metadata = [
         {
             "id": str(item.id),
@@ -583,14 +660,33 @@ def _router_prompt_with_attachment_metadata(
         }
         for item in attachments
     ]
-    return f"{prompt.strip()}\n\nAttached file metadata only, no file contents:\n{metadata}"
+    if metadata:
+        memory_payload["attached_file_metadata_only"] = metadata
+    return (
+        f"{resolved_prompt.strip()}\n\n"
+        "Workspace research context for intent routing and follow-up resolution "
+        "(metadata and summaries only; no raw dataset rows or image bytes):\n"
+        f"{json.dumps(memory_payload, default=str)}"
+    )
+
+
+def _memory_options(
+    original_prompt: str,
+    resolved_prompt: str,
+    existing: dict[str, object] | None = None,
+) -> dict[str, object]:
+    options: dict[str, object] = dict(existing or {})
+    options["original_user_prompt"] = original_prompt.strip()
+    options["resolved_prompt"] = resolved_prompt.strip()
+    options["prompt_was_resolved"] = original_prompt.strip() != resolved_prompt.strip()
+    return options
 
 
 def _should_route_combined(prompt: str, attachments: list[IntentAttachmentItem]) -> bool:
     if len(attachments) < 2:
         return False
     attachment_types = {item.type for item in attachments}
-    if len(attachment_types) < 2:
+    if len(attachment_types) < 2 and len(attachments) < 2:
         return False
     text = prompt.lower()
     broad_terms = {
@@ -654,6 +750,18 @@ async def _ensure_image_in_workspace(db: AsyncSession, *, workspace_id: UUID, im
 async def _ensure_file_in_workspace(db: AsyncSession, *, workspace_id: UUID, file_id: UUID) -> None:
     file_record = await db.get(File, file_id)
     if file_record is None or file_record.workspace_id != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+
+
+async def _ensure_input_file_in_workspace(
+    db: AsyncSession, *, workspace_id: UUID, file_id: UUID
+) -> None:
+    file_record = await db.get(File, file_id)
+    if (
+        file_record is None
+        or file_record.workspace_id != workspace_id
+        or file_record.kind != FileKind.RESEARCH_FILE
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
 
