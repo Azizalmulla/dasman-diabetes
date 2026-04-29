@@ -128,7 +128,7 @@ export default function DashboardPage() {
               : `${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`}
           </p>
           {canCreateWorkspace(user) ? (
-            <Button onClick={() => setShowCreate((value) => !value)}>
+            <Button variant="secondary" onClick={() => setShowCreate((value) => !value)}>
               {showCreate ? "Cancel" : "New workspace"}
             </Button>
           ) : null}
