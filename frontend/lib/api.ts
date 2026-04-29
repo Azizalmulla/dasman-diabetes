@@ -515,6 +515,36 @@ export type WorkspaceOverview = {
   saved_outputs: WorkspaceArtifact[];
 };
 
+export type IntentTool =
+  | "auto"
+  | "discovery_lab"
+  | "literature_intelligence"
+  | "novelty_radar"
+  | "experiment_designer"
+  | "report_builder"
+  | "dataset_explorer"
+  | "imaging_assistant"
+  | "ask_clarification";
+
+export type IntentConfidence = "low" | "medium" | "high";
+
+export type IntentRunRequest = {
+  mode: string;
+  creativity_level: string;
+  prompt: string;
+  options: Record<string, unknown>;
+};
+
+export type IntentClassifyResponse = {
+  intent: Exclude<IntentTool, "auto">;
+  confidence: IntentConfidence;
+  rationale: string;
+  missing_inputs: string[];
+  clarification_question: string | null;
+  suggested_run: IntentRunRequest | null;
+  router_model: string | null;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const DEFAULT_ERROR_MESSAGE = "Request failed. Please try again.";
 

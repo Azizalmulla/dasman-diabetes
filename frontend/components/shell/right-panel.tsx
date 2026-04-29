@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-
 import { cn } from "@/lib/cn";
 
-type TabId = "run" | "sources" | "artifacts" | "files";
+import { RunTimeline } from "./run-timeline";
+import { useShell, type RightPanelTabId } from "./shell-context";
+import { SourcesList } from "./sources-list";
 
-const TABS: Array<{ id: TabId; label: string }> = [
+const TABS: Array<{ id: RightPanelTabId; label: string }> = [
   { id: "run", label: "Run" },
   { id: "sources", label: "Sources" },
   { id: "artifacts", label: "Artifacts" },
@@ -20,7 +20,7 @@ export function RightPanel({
   collapsed?: boolean;
   onToggle?: () => void;
 }) {
-  const [active, setActive] = useState<TabId>("run");
+  const { rightPanelTab, setRightPanelTab, latestRun, streamEvents } = useShell();
 
   if (collapsed) {
     return (
@@ -56,12 +56,12 @@ export function RightPanel({
           <button
             key={tab.id}
             type="button"
-            onClick={() => setActive(tab.id)}
+            onClick={() => setRightPanelTab(tab.id)}
             className={cn(
               "px-3 py-2 text-sm",
-              active === tab.id
+              rightPanelTab === tab.id
                 ? "border-b-2 border-text font-medium text-text"
-                : "text-text-secondary hover:text-text",
+                : "border-b-2 border-transparent text-text-secondary hover:text-text",
             )}
           >
             {tab.label}
@@ -70,24 +70,20 @@ export function RightPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        <RightPanelTab id={active} />
+        {rightPanelTab === "run" ? (
+          <RunTimeline run={latestRun} events={streamEvents} />
+        ) : rightPanelTab === "sources" ? (
+          <SourcesList run={latestRun} />
+        ) : rightPanelTab === "artifacts" ? (
+          <p className="text-sm text-text-secondary">
+            Hypotheses, study designs, and reports generated in this workspace will appear here.
+          </p>
+        ) : (
+          <p className="text-sm text-text-secondary">
+            Datasets and images uploaded to this workspace will appear here.
+          </p>
+        )}
       </div>
     </aside>
   );
-}
-
-function RightPanelTab({ id }: { id: TabId }): ReactNode {
-  const message = (() => {
-    switch (id) {
-      case "run":
-        return "No active run. Start a tool from the sidebar to see its timeline here.";
-      case "sources":
-        return "Sources used by the current run will appear here.";
-      case "artifacts":
-        return "Hypotheses, study designs, and reports generated in this workspace will appear here.";
-      case "files":
-        return "Datasets and images uploaded to this workspace will appear here.";
-    }
-  })();
-  return <p className="text-sm text-text-secondary">{message}</p>;
 }

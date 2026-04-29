@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 
 import { RightPanel } from "./right-panel";
+import { ShellProvider } from "./shell-context";
 import { Sidebar } from "./sidebar";
 
 export function AppShell({
@@ -17,15 +18,17 @@ export function AppShell({
   const [rightCollapsed, setRightCollapsed] = useState(false);
 
   return (
-    <div className="flex h-screen w-full bg-canvas text-text">
-      <Sidebar workspaceId={workspaceId} />
-      <main className="flex h-screen flex-1 flex-col overflow-hidden">{children}</main>
-      {showRightPanel ? (
-        <RightPanel
-          collapsed={rightCollapsed}
-          onToggle={() => setRightCollapsed((value) => !value)}
-        />
-      ) : null}
-    </div>
+    <ShellProvider>
+      <div className="flex h-screen w-full bg-canvas text-text">
+        <Sidebar workspaceId={workspaceId} />
+        <main className="flex h-screen flex-1 flex-col overflow-hidden">{children}</main>
+        {showRightPanel ? (
+          <RightPanel
+            collapsed={rightCollapsed}
+            onToggle={() => setRightCollapsed((value) => !value)}
+          />
+        ) : null}
+      </div>
+    </ShellProvider>
   );
 }

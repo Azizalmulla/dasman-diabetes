@@ -8,3 +8,4 @@ export { ToolList } from "./tool-list";
 export { TopBar } from "./top-bar";
 export { WorkspaceSwitcher } from "./workspace-switcher";
 export { TOOLS, workspaceToolHref, type ToolId } from "./tools";
+export { ShellProvider, useShell, type ActiveTool, type RightPanelTabId } from "./shell-context";

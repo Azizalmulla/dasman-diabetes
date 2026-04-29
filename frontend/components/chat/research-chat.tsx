@@ -1,0 +1,271 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { Alert, Skeleton } from "@/components/ui";
+import { useShell } from "@/components/shell";
+import {
+  AgentRun,
+  IntentClassifyResponse,
+  Message,
+  apiRequest,
+  clearAuth,
+  getAccessToken,
+  streamAgentRun,
+} from "@/lib/api";
+
+import { ChatComposer } from "./chat-composer";
+import { ChatMessage, PendingAssistantMessage } from "./chat-message";
+
+type LocalTurn = {
+  id: string;
+  role: "user" | "assistant";
+  content_md: string;
+};
+
+const TOOL_TO_MODE = {
+  "discovery-lab": "discovery_lab",
+  literature: "literature_intelligence",
+  novelty: "novelty_radar",
+  "experiment-design": "experiment_designer",
+  reports: "report_builder",
+  datasets: "dataset_explorer",
+  imaging: "imaging_assistant",
+} as const;
+
+const MODE_LABEL: Record<string, string> = {
+  discovery_lab: "Discovery Lab",
+  literature_intelligence: "Literature Intelligence",
+  novelty_radar: "Novelty Radar",
+  experiment_designer: "Experiment Designer",
+  report_builder: "Report Builder",
+  dataset_explorer: "Dataset Explorer",
+  imaging_assistant: "Imaging Assistant",
+};
+
+export function ResearchChat({ workspaceId }: { workspaceId: string }) {
+  const router = useRouter();
+  const {
+    activeTool,
+    setActiveTool,
+    setLatestRun,
+    setStreamEvents,
+    setRightPanelTab,
+  } = useShell();
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [pendingAssistantLabel, setPendingAssistantLabel] = useState<string | null>(null);
+  const [localTurns, setLocalTurns] = useState<LocalTurn[]>([]);
+  const [runError, setRunError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const loadMessages = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    try {
+      const response = await apiRequest<{ messages: Message[] }>(
+        `/api/workspaces/${workspaceId}/messages`,
+        { token },
+      );
+      setMessages(response.messages);
+    } catch (err) {
+      if (err instanceof Error && err.message === "Invalid authentication credentials") {
+        clearAuth();
+        router.replace("/login");
+        return;
+      }
+      setLoadError(err instanceof Error ? err.message : "Could not load messages");
+    }
+  }, [router, workspaceId]);
+
+  useEffect(() => {
+    // Initial fetch on mount — calling setState from the resolved promise is the intended pattern.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadMessages();
+  }, [loadMessages]);
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [messages, pendingPrompt, localTurns, running]);
+
+  async function handleSubmit(prompt: string) {
+    const token = getAccessToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+
+    setRunError(null);
+    setRunning(true);
+    setPendingPrompt(prompt);
+    setPendingAssistantLabel(activeTool === "auto" ? "Routing your question…" : "Preparing tool run…");
+    setStreamEvents([]);
+    setRightPanelTab("run");
+
+    try {
+      const routing = await routeIntent({ prompt, token });
+      if (!routing.suggested_run) {
+        setLocalTurns((current) => [
+          ...current,
+          { id: crypto.randomUUID(), role: "user", content_md: prompt },
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content_md:
+              routing.clarification_question ??
+              "I’m not sure which workflow to use. Please clarify the research task.",
+          },
+        ]);
+        return;
+      }
+
+      const label = MODE_LABEL[routing.suggested_run.mode] ?? "workflow";
+      setPendingAssistantLabel(`Running ${label}…`);
+      await runAgentWorkflow({ token, suggestedRun: routing.suggested_run });
+    } catch (err) {
+      setRunError(
+        err instanceof Error ? err.message : "Could not route or start the workflow",
+      );
+    } finally {
+      setRunning(false);
+      setPendingPrompt(null);
+      setPendingAssistantLabel(null);
+      setActiveTool("auto");
+    }
+  }
+
+  async function routeIntent({ prompt, token }: { prompt: string; token: string }) {
+    if (activeTool !== "auto") {
+      const mode = TOOL_TO_MODE[activeTool];
+      return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
+        method: "POST",
+        token,
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          prompt,
+          forced_tool: mode,
+          attached: {},
+        }),
+      });
+    }
+    return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ workspace_id: workspaceId, prompt, attached: {} }),
+    });
+  }
+
+  async function runAgentWorkflow({
+    token,
+    suggestedRun,
+  }: {
+    token: string;
+    suggestedRun: IntentClassifyResponse["suggested_run"];
+  }) {
+    if (!suggestedRun) return;
+    const response = await apiRequest<{ agent_run: AgentRun }>(
+      `/api/workspaces/${workspaceId}/agent-runs`,
+      {
+        method: "POST",
+        token,
+        body: JSON.stringify(suggestedRun),
+      },
+    );
+    setLatestRun(response.agent_run);
+    await loadMessages();
+
+    // Replay the run timeline as stream events for the right panel.
+    streamAgentRun(response.agent_run.id, token, (eventName, data) => {
+      const label =
+        typeof data?.agent_name === "string"
+          ? `${eventName}: ${data.agent_name}`
+          : eventName;
+      setStreamEvents((current) => [...current, label]);
+    }).catch(() => undefined);
+
+    if (response.agent_run.status === "failed") {
+      setRunError(response.agent_run.error ?? "Run failed.");
+    }
+  }
+
+  return (
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto bg-canvas">
+        <div className="mx-auto max-w-3xl px-6 py-8">
+          {messages === null ? (
+            <ChatLoading />
+          ) : loadError ? (
+            <Alert tone="danger" title="Could not load messages">
+              {loadError}
+            </Alert>
+          ) : messages.length === 0 && localTurns.length === 0 && !pendingPrompt ? (
+            <ChatEmpty />
+          ) : (
+            <div className="space-y-8">
+              {messages.map((message) => (
+                <ChatMessage key={message.id} message={message} />
+              ))}
+              {localTurns.map((turn) => (
+                <ChatMessage key={turn.id} message={turn} />
+              ))}
+              {pendingPrompt ? (
+                <>
+                  <article className="space-y-1">
+                    <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+                      You
+                    </p>
+                    <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text">
+                      {pendingPrompt}
+                    </div>
+                  </article>
+                  <PendingAssistantMessage label={pendingAssistantLabel ?? "Working…"} />
+                </>
+              ) : null}
+              {runError ? (
+                <Alert tone="danger" title="Run error">
+                  {runError}
+                </Alert>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </div>
+      <ChatComposer
+        disabled={running}
+        onSubmit={handleSubmit}
+      />
+    </div>
+  );
+}
+
+function ChatLoading() {
+  return (
+    <div className="space-y-6">
+      <Skeleton className="h-3 w-16" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-4/5" />
+    </div>
+  );
+}
+
+function ChatEmpty() {
+  return (
+    <div className="py-16 text-center">
+      <h1 className="text-2xl font-semibold text-text">
+        Start a research conversation
+      </h1>
+      <p className="mt-3 text-sm text-text-secondary">
+        Type naturally. The workstation will route your request to the best available
+        research workflow, or ask a short clarification if it is not sure.
+      </p>
+    </div>
+  );
+}
