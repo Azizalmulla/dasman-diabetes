@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,6 +57,7 @@ from dasman.llm.registry import LLMRegistry, build_llm_registry
 from dasman.memory.context_budgeter import ContextBudgeter
 from dasman.memory.extractor import update_memory_from_workflow
 from dasman.memory.workspace_context import WorkspaceContextBuilder
+from dasman.queue import enqueue_agent_run
 from dasman.storage.local import local_path_from_storage_uri
 from dasman.vision.provider import IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE, VisionProvider
 from dasman.vision.registry import build_vision_provider
@@ -232,7 +233,6 @@ async def create_agent_run(
     workspace_id: UUID,
     payload: AgentRunCreateRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
@@ -325,6 +325,7 @@ async def create_agent_run(
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
             "notice": notice,
             "options": _safe_run_options(payload),
+            "execution_options": _execution_options(payload),
         },
         status=RunStatus.QUEUED if async_requested else RunStatus.RUNNING,
         model_profile=model_profile,
@@ -391,24 +392,22 @@ async def create_agent_run(
     if async_requested:
         await db.commit()
         await db.refresh(agent_run)
-        background_tasks.add_task(
-            _execute_agent_run_background,
-            db=db,
-            workspace=workspace,
-            current_user=current_user,
-            agent_run=agent_run,
-            payload=payload,
-            settings=settings,
-            llm_registry=llm_registry,
-            prompt_registry=prompt_registry,
-            evidence_toolset=evidence_toolset,
-            vision_provider=vision_provider,
-            run_prompt=run_prompt,
-            original_user_prompt=original_user_prompt,
-            resolved_prompt=resolved_prompt,
-            workflow=workflow,
-            workflow_audit_prefix=workflow_audit_prefix,
-        )
+        try:
+            job_id = await enqueue_agent_run(str(agent_run.id), settings=settings)
+        except Exception as exc:
+            logger.exception(
+                "agent_run_enqueue_failed",
+                extra={"agent_run_id": str(agent_run.id), "workspace_id": str(workspace_id)},
+            )
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = _safe_agent_run_error(payload.mode, exc)
+            agent_run.finished_at = datetime.now(UTC)
+            await db.commit()
+            await db.refresh(agent_run)
+            return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))
+        agent_run.input_json = {**agent_run.input_json, "arq_job_id": job_id}
+        await db.commit()
+        await db.refresh(agent_run)
         return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))
 
     context = AgentContext(
@@ -921,6 +920,28 @@ def _async_requested(payload: AgentRunCreateRequest) -> bool:
     if not isinstance(payload.options, dict):
         return False
     return bool(payload.options.get("async") or payload.options.get("async_execution"))
+
+
+def _execution_options(payload: AgentRunCreateRequest) -> dict:
+    if not isinstance(payload.options, dict):
+        return {}
+    allowed_keys = {
+        "async",
+        "async_execution",
+        "dataset_id",
+        "dataset_ids",
+        "image_id",
+        "image_ids",
+        "file_id",
+        "file_ids",
+        "study_preference",
+        "report_type",
+        "use_workspace_outputs",
+        "focus_area",
+        "original_user_prompt",
+        "resolved_prompt",
+    }
+    return {key: value for key, value in payload.options.items() if key in allowed_keys}
 
 
 def _model_profile_for_mode(mode: AgentRunMode) -> str:

@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from dasman.api.routers import agent_runs as agent_runs_router
 from dasman.api.routers.agent_runs import get_llm_registry, get_prompt_registry
 from dasman.agents.orchestrator import _normalize_literature_output
 from dasman.config import Settings
@@ -1608,10 +1609,14 @@ async def test_sse_endpoint_requires_auth_and_workspace_access(client: AsyncClie
 
 
 @pytest.mark.asyncio
-async def test_async_agent_run_mode_streams_progress_and_final_message(
+async def test_async_agent_run_mode_enqueues_arq_job(
     client: AsyncClient,
-    sessionmaker_fixture: async_sessionmaker,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    async def fake_enqueue_agent_run(agent_run_id: str, *, settings: Settings) -> str:
+        return f"agent-run:{agent_run_id}"
+
+    monkeypatch.setattr(agent_runs_router, "enqueue_agent_run", fake_enqueue_agent_run)
     owner = await register_user(client, email="async-owner@example.com")
     workspace = await create_workspace(client, owner, name="Async SSE")
 
@@ -1628,25 +1633,5 @@ async def test_async_agent_run_mode_streams_progress_and_final_message(
     assert run_response.status_code == 200, run_response.text
     agent_run = run_response.json()["agent_run"]
     agent_run_id = agent_run["id"]
-
-    stream_response = await client.get(
-        f"/api/agent-runs/{agent_run_id}/stream",
-        headers=auth_headers(owner),
-    )
-
-    assert stream_response.status_code == 200
-    assert "run.queued" in stream_response.text
-    assert "step.started" in stream_response.text
-    assert "tool.completed" in stream_response.text
-    assert "run.completed" in stream_response.text
-
-    async with sessionmaker_fixture() as session:
-        final_message = (
-            await session.execute(
-                select(Message).where(
-                    Message.agent_run_id == UUID(agent_run_id),
-                    Message.role == MessageRole.ASSISTANT,
-                )
-            )
-        ).scalar_one()
-        assert "Discovery Lab Result" in final_message.content_md
+    assert agent_run["status"] == "queued"
+    assert agent_run["input_json"]["arq_job_id"] == f"agent-run:{agent_run_id}"
