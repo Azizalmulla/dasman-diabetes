@@ -1597,8 +1597,56 @@ async def test_sse_endpoint_requires_auth_and_workspace_access(client: AsyncClie
     assert no_auth.status_code == 401
     assert no_access.status_code == 404
     assert with_access.status_code == 200
+    assert "run.queued" in with_access.text
     assert "run.started" in with_access.text
     assert "step.started" in with_access.text
     assert "tool.called" in with_access.text
+    assert "tool.completed" in with_access.text
     assert "step.completed" in with_access.text
+    assert "duration_ms" in with_access.text
     assert "run.completed" in with_access.text
+
+
+@pytest.mark.asyncio
+async def test_async_agent_run_mode_streams_progress_and_final_message(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    owner = await register_user(client, email="async-owner@example.com")
+    workspace = await create_workspace(client, owner, name="Async SSE")
+
+    run_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(owner),
+        json={
+            "mode": "discovery_lab",
+            "creativity_level": "balanced",
+            "prompt": "async stream check",
+            "options": {"async_execution": True},
+        },
+    )
+    assert run_response.status_code == 200, run_response.text
+    agent_run = run_response.json()["agent_run"]
+    agent_run_id = agent_run["id"]
+
+    stream_response = await client.get(
+        f"/api/agent-runs/{agent_run_id}/stream",
+        headers=auth_headers(owner),
+    )
+
+    assert stream_response.status_code == 200
+    assert "run.queued" in stream_response.text
+    assert "step.started" in stream_response.text
+    assert "tool.completed" in stream_response.text
+    assert "run.completed" in stream_response.text
+
+    async with sessionmaker_fixture() as session:
+        final_message = (
+            await session.execute(
+                select(Message).where(
+                    Message.agent_run_id == UUID(agent_run_id),
+                    Message.role == MessageRole.ASSISTANT,
+                )
+            )
+        ).scalar_one()
+        assert "Discovery Lab Result" in final_message.content_md

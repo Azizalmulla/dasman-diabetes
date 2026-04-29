@@ -24,9 +24,15 @@ from dasman.evidence.adapters import (
 )
 from dasman.evidence.schema import EvidenceToolResult, ExternalEvidenceItem
 from dasman.llm.prompts import PromptRegistry, PromptTemplate
-from dasman.llm.provider import LLMFileInput, LLMImageInput, LLMMessage, LLMProviderError
+from dasman.llm.provider import (
+    LLMConfigurationError,
+    LLMFileInput,
+    LLMImageInput,
+    LLMMessage,
+    LLMProviderError,
+)
 from dasman.llm.registry import LLMRegistry
-from dasman.vision.provider import VisionProvider
+from dasman.vision.provider import IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE, VisionProvider
 
 CITATION_LIKE_PATTERNS = [
     re.compile(r"\bPMID\s*:?\s*\d+\b", re.IGNORECASE),
@@ -137,6 +143,12 @@ class DiscoveryGraphState(TypedDict, total=False):
 class DiscoveryLabOrchestrator:
     def __init__(self, context: AgentContext) -> None:
         self.context = context
+
+    async def _flush_progress(self) -> None:
+        await self.context.db.flush()
+        commit = getattr(self.context.db, "commit", None)
+        if commit is not None:
+            await commit()
 
     async def run(
         self, agent_run: AgentRun, *, prompt: str, creativity_level: str
@@ -317,7 +329,7 @@ class DiscoveryLabOrchestrator:
             started_at=started_at,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
 
         try:
             payload_json = _payload_json_for_llm(
@@ -347,6 +359,7 @@ class DiscoveryLabOrchestrator:
             step.status = StepStatus.FAILED
             step.error = "LLM step failed. Review server logs for technical details."
             step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
             raise
 
         step.output_json = output
@@ -356,6 +369,7 @@ class DiscoveryLabOrchestrator:
         agent_run.output_tokens += completion.output_tokens
         # Estimated cost remains 0 until a model pricing table is introduced.
         agent_run.model_used = completion.model
+        await self._flush_progress()
         return output
 
     async def _run_evidence_step(
@@ -398,11 +412,12 @@ class DiscoveryLabOrchestrator:
             started_at=now,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
         if self.context.evidence_toolset is None:
             step.status = StepStatus.FAILED
             step.error = "Real evidence tools are enabled but no evidence toolset is configured"
             step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
             raise RuntimeError(step.error)
 
         query = _evidence_query(prompt, planner_output)
@@ -417,6 +432,7 @@ class DiscoveryLabOrchestrator:
             )
             step.finished_at = datetime.now(UTC)
             await self._record_tool_calls(step, results)
+            await self._flush_progress()
             raise RuntimeError(step.error)
 
         output = _evidence_output(
@@ -428,6 +444,7 @@ class DiscoveryLabOrchestrator:
         step.status = StepStatus.SUCCEEDED
         step.finished_at = datetime.now(UTC)
         await self._record_tool_calls(step, results)
+        await self._flush_progress()
         return output
 
     async def _record_tool_calls(self, step: AgentStep, results: list[EvidenceToolResult]) -> None:
@@ -482,7 +499,7 @@ class DiscoveryLabOrchestrator:
             finished_at=now,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
         self.context.db.add(
             ToolCall(
                 agent_step_id=step.id,
@@ -494,6 +511,7 @@ class DiscoveryLabOrchestrator:
                 estimated_cost=Decimal("0"),
             )
         )
+        await self._flush_progress()
         return output
 
     async def _record_final_step(
@@ -518,6 +536,7 @@ class DiscoveryLabOrchestrator:
                 finished_at=now,
             )
         )
+        await self._flush_progress()
 
 
 class NoveltyRadarOrchestrator(DiscoveryLabOrchestrator):
@@ -909,7 +928,7 @@ class ReportBuilderOrchestrator(DiscoveryLabOrchestrator):
                 finished_at=now,
             )
         )
-        await self.context.db.flush()
+        await self._flush_progress()
         return output
 
 
@@ -999,7 +1018,7 @@ class DatasetExplorerOrchestrator(DiscoveryLabOrchestrator):
                 finished_at=now,
             )
         )
-        await self.context.db.flush()
+        await self._flush_progress()
 
 
 class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
@@ -1079,7 +1098,7 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
                 finished_at=now,
             )
         )
-        await self.context.db.flush()
+        await self._flush_progress()
 
     async def _run_vision_step(
         self,
@@ -1106,7 +1125,7 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
             started_at=started_at,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
         try:
             completion = await self.context.vision_provider.analyze_images(
                 model=self.context.settings.openai_model_vision,
@@ -1117,6 +1136,19 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
                 prompt=prompt_template.template,
             )
             output = _loads_json_object(completion.content)
+        except LLMConfigurationError:
+            logger.exception(
+                "vision_step_failed",
+                extra={
+                    "agent_run_id": str(agent_run.id),
+                    "image_ids": [image_payload.get("image_id") for image_payload in image_payloads],
+                },
+            )
+            step.status = StepStatus.FAILED
+            step.error = IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE
+            step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
+            raise
         except Exception:
             logger.exception(
                 "vision_step_failed",
@@ -1128,6 +1160,7 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
             step.status = StepStatus.FAILED
             step.error = "Vision analysis could not be completed. Review provider configuration."
             step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
             raise
         step.output_json = output
         step.status = StepStatus.SUCCEEDED
@@ -1135,6 +1168,7 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
         agent_run.input_tokens += completion.input_tokens
         agent_run.output_tokens += completion.output_tokens
         agent_run.model_used = completion.model
+        await self._flush_progress()
         return output
 
 
@@ -1208,7 +1242,7 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
                 finished_at=now,
             )
         )
-        await self.context.db.flush()
+        await self._flush_progress()
 
     async def _run_pdf_step(
         self,
@@ -1243,7 +1277,7 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
             started_at=started_at,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
         try:
             completion = await self.context.llm.provider.complete_with_files(
                 model=self.context.llm.models.main,
@@ -1273,6 +1307,7 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
             step.status = StepStatus.FAILED
             step.error = "File analysis could not be completed. Review provider configuration."
             step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
             raise
         step.output_json = output
         step.status = StepStatus.SUCCEEDED
@@ -1280,6 +1315,7 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
         agent_run.input_tokens += completion.input_tokens
         agent_run.output_tokens += completion.output_tokens
         agent_run.model_used = completion.model
+        await self._flush_progress()
         return output
 
 
@@ -1351,7 +1387,7 @@ class CombinedAttachmentIntelligenceOrchestrator(DiscoveryLabOrchestrator):
                 finished_at=now,
             )
         )
-        await self.context.db.flush()
+        await self._flush_progress()
 
     async def _run_combined_step(
         self,
@@ -1379,7 +1415,7 @@ class CombinedAttachmentIntelligenceOrchestrator(DiscoveryLabOrchestrator):
             started_at=started_at,
         )
         self.context.db.add(step)
-        await self.context.db.flush()
+        await self._flush_progress()
         try:
             completion = await self.context.llm.provider.complete_with_attachments(
                 model=self.context.llm.models.main,
@@ -1423,6 +1459,7 @@ class CombinedAttachmentIntelligenceOrchestrator(DiscoveryLabOrchestrator):
                 "configuration and attachment inputs."
             )
             step.finished_at = datetime.now(UTC)
+            await self._flush_progress()
             raise
         step.output_json = output
         step.status = StepStatus.SUCCEEDED
@@ -1430,6 +1467,7 @@ class CombinedAttachmentIntelligenceOrchestrator(DiscoveryLabOrchestrator):
         agent_run.input_tokens += completion.input_tokens
         agent_run.output_tokens += completion.output_tokens
         agent_run.model_used = completion.model
+        await self._flush_progress()
         return output
 
 

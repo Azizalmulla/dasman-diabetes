@@ -5,6 +5,11 @@ from pathlib import Path
 from typing import Protocol
 
 
+IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE = (
+    "Image analysis is not configured for this model. Please check vision model settings."
+)
+
+
 @dataclass(frozen=True)
 class VisionCompletion:
     content: str

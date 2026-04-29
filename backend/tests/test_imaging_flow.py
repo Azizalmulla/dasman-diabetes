@@ -1,5 +1,6 @@
 import json
 import os
+import base64
 from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import UUID
@@ -24,7 +25,7 @@ from dasman.llm.prompts import PromptRegistry
 from dasman.llm.provider import LLMCompletion, LLMConfigurationError, LLMMessage
 from dasman.llm.registry import LLMRegistry, ModelRegistry
 from dasman.main import create_app
-from dasman.vision.provider import VisionCompletion
+from dasman.vision.provider import IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE, VisionCompletion
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
@@ -33,9 +34,11 @@ pytestmark = pytest.mark.skipif(
     reason="Set TEST_DATABASE_URL to run imaging integration tests against Postgres.",
 )
 
-PNG_BYTES = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x00IEND\xaeB`\x82"
+PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAKElEQVR4nGP4sKXnQ0UP5SQDVUwBkgyjLhp10aiLRl006qJRF5FNAgBtBqi9UjPZMgAAAABJRU5ErkJggg=="
+)
+JPEG_BYTES = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAGKADAAQAAAABAAAAGAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAGAAYAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAv/aAAwDAQACEQMRAD8A+vvvf7W78c5/76znd/tZ3fx7/wDSD73+1u/HOf8AvrOd3+1nd/Hv/wBIPvf7W78c5/76znd/tZ3fx7/9IPvf7W78c5/76znd/tZ3fx7/APSPy8/rgPvf7W78c5/76znd/tZ3fx7/APSD7F/06/8AkD/7io+9/tbvxzn/AL6znd/tZ3fx7/8ASD7F/wBOv/kD/wC4qAP/0Pr773+1u/HOf++s53f7Wd38e/8A0g+9/tbvxzn/AL6znd/tZ3fx7/8ASCy/5df+2H/tlRZf8uv/AGw/9sq/Lz+uA+9/tbvxzn/vrOd3+1nd/Hv/ANIPsX/Tr/5A/wDuKiy/5df+2H/tlXo1AH//2Q=="
 )
 
 
@@ -50,6 +53,18 @@ class FakeVisionProvider:
     ) -> VisionCompletion:
         assert image_path.exists()
         assert mime == "image/png"
+        return await self.analyze_images(model=model, images=[(image_path, mime)], prompt=prompt)
+
+    async def analyze_images(
+        self,
+        *,
+        model: str,
+        images: list[tuple[Path, str]],
+        prompt: str,
+    ) -> VisionCompletion:
+        for image_path, mime in images:
+            assert image_path.exists()
+            assert mime in {"image/png", "image/jpeg"}
         return VisionCompletion(
             content=json.dumps(
                 {
@@ -107,6 +122,15 @@ class UnconfiguredVisionProvider:
         prompt: str,
     ) -> VisionCompletion:
         raise LLMConfigurationError("OPENAI_API_KEY is required for vision calls")
+
+    async def analyze_images(
+        self,
+        *,
+        model: str,
+        images: list[tuple[Path, str]],
+        prompt: str,
+    ) -> VisionCompletion:
+        raise LLMConfigurationError(IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE)
 
 
 @pytest.fixture
@@ -245,6 +269,16 @@ async def upload_png(client: AsyncClient, auth_response: dict, workspace_id: str
     return response.json()["image"]
 
 
+async def upload_jpeg(client: AsyncClient, auth_response: dict, workspace_id: str) -> dict:
+    response = await client.post(
+        f"/api/workspaces/{workspace_id}/images/upload",
+        headers=auth_headers(auth_response),
+        files={"upload": ("image.jpg", JPEG_BYTES, "image/jpeg")},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["image"]
+
+
 @pytest.mark.asyncio
 async def test_image_upload_creates_row_and_audit_without_raw_image(
     client: AsyncClient,
@@ -256,6 +290,9 @@ async def test_image_upload_creates_row_and_audit_without_raw_image(
     image = await upload_png(client, admin, workspace["id"])
     assert image["file"]["filename"] == "image.png"
     assert image["file"]["mime"] == "image/png"
+    jpeg = await upload_jpeg(client, admin, workspace["id"])
+    assert jpeg["file"]["filename"] == "image.jpg"
+    assert jpeg["file"]["mime"] == "image/jpeg"
 
     async with sessionmaker_fixture() as session:
         persisted = await session.get(Image, UUID(image["id"]))
@@ -289,8 +326,14 @@ async def test_image_upload_access_type_and_size_validation(
         headers=auth_headers(admin),
         files={"upload": ("big.png", b"x" * 300, "image/png")},
     )
+    mismatched_mime = await client.post(
+        f"/api/workspaces/{workspace['id']}/images/upload",
+        headers=auth_headers(admin),
+        files={"upload": ("image.jpg", PNG_BYTES, "image/jpeg")},
+    )
     assert invalid_type.status_code == 400
     assert too_large.status_code == 413
+    assert mismatched_mime.status_code == 400
     image = await upload_png(client, admin, workspace["id"])
 
     async with sessionmaker_fixture() as session:
@@ -372,7 +415,7 @@ async def test_imaging_run_requires_image_and_normalizes_safety(
     assert response.status_code == 200, response.text
     agent_run = response.json()["agent_run"]
     assert agent_run["status"] == "completed"
-    assert agent_run["mode"] == "imaging_assistant"
+    assert agent_run["mode"] == "imaging"
     assert [step["agent_name"] for step in agent_run["steps"]] == [
         "image_context",
         "vision_analysis",
@@ -446,13 +489,13 @@ async def test_imaging_run_fails_cleanly_when_vision_provider_unconfigured(
     agent_run = response.json()["agent_run"]
     assert agent_run["status"] == "failed"
     assert "OPENAI_API_KEY" not in agent_run["error"]
-    assert agent_run["error"] == "Run failed. Please review server logs or try again."
+    assert agent_run["error"] == IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE
     assert [step["agent_name"] for step in agent_run["steps"]] == [
         "image_context",
         "vision_analysis",
     ]
     assert agent_run["steps"][-1]["status"] == "failed"
-    assert "OPENAI_API_KEY" not in (agent_run["steps"][-1]["error"] or "")
+    assert agent_run["steps"][-1]["error"] == "Step failed. Review server logs for technical details."
 
     stream = await client_with_unconfigured_vision.get(
         f"/api/agent-runs/{agent_run['id']}/stream",

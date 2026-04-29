@@ -32,6 +32,12 @@ router = APIRouter(tags=["images"])
 
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 ALLOWED_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
+IMAGE_EXTENSION_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -99,8 +105,8 @@ async def upload_image(
 ) -> ImageResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
-    _validate_image_upload(upload)
     content = await upload.read()
+    detected_mime = _validate_image_upload(upload, content)
     if len(content) > settings.image_max_upload_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -119,7 +125,7 @@ async def upload_image(
         uploaded_by=current_user.id,
         kind=FileKind.IMAGE,
         storage_uri=storage_uri,
-        mime=upload.content_type or "application/octet-stream",
+        mime=detected_mime,
         size_bytes=len(content),
         sha256=sha256,
     )
@@ -202,7 +208,7 @@ async def _image_with_file_or_404(db: AsyncSession, image_id: UUID) -> tuple[Ima
     return row
 
 
-def _validate_image_upload(upload: UploadFile) -> None:
+def _validate_image_upload(upload: UploadFile, content: bytes) -> str:
     filename = upload.filename or ""
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_IMAGE_EXTENSIONS:
@@ -216,3 +222,26 @@ def _validate_image_upload(upload: UploadFile) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unsupported image file type",
         )
+    expected_mime = IMAGE_EXTENSION_MIME_TYPES[suffix]
+    detected_mime = _detect_image_mime(content)
+    if detected_mime is None or detected_mime != expected_mime:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image content does not match the uploaded file type",
+        )
+    if content_type and content_type != detected_mime:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image MIME type does not match the uploaded file",
+        )
+    return detected_mime
+
+
+def _detect_image_mime(content: bytes) -> str | None:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None

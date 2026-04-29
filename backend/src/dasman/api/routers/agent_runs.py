@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,7 +58,7 @@ from dasman.memory.context_budgeter import ContextBudgeter
 from dasman.memory.extractor import update_memory_from_workflow
 from dasman.memory.workspace_context import WorkspaceContextBuilder
 from dasman.storage.local import local_path_from_storage_uri
-from dasman.vision.provider import VisionProvider
+from dasman.vision.provider import IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE, VisionProvider
 from dasman.vision.registry import build_vision_provider
 from dasman.schemas.agent_run import (
     AgentRunCreateRequest,
@@ -183,6 +183,46 @@ def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
+def _duration_ms(started_at: datetime | None, finished_at: datetime | None) -> int | None:
+    if started_at is None or finished_at is None:
+        return None
+    return max(0, int((finished_at - started_at).total_seconds() * 1000))
+
+
+def _progress_label_for_agent(agent_name: str) -> str:
+    return {
+        "router": "Understanding request",
+        "planner": "Planning research approach",
+        "external_evidence": "Searching literature and evidence",
+        "stub_evidence": "Preparing example evidence",
+        "synthesis": "Synthesizing research brief",
+        "critic": "Reviewing uncertainty",
+        "safety": "Checking safety and source discipline",
+        "final_response": "Preparing final answer",
+        "novelty_planner": "Framing novelty check",
+        "novelty_synthesis": "Assessing novelty signals",
+        "novelty_critic": "Reviewing novelty risks",
+        "experiment_planner": "Designing study path",
+        "experiment_synthesis": "Synthesizing protocol brief",
+        "experiment_critic": "Reviewing feasibility and ethics",
+        "report_planner": "Planning report structure",
+        "report_synthesis": "Drafting research brief",
+        "report_critic": "Reviewing proposal quality",
+        "literature_planner": "Planning literature search",
+        "literature_synthesis": "Synthesizing literature signals",
+        "literature_critic": "Reviewing evidence gaps",
+        "dataset_profile": "Reading dataset profile",
+        "dataset_synthesis": "Interpreting dataset profile",
+        "dataset_critic": "Reviewing data limitations",
+        "image_context": "Preparing image context",
+        "vision_analysis": "Analyzing image",
+        "pdf_context": "Preparing document context",
+        "pdf_intelligence": "Analyzing document",
+        "combined_attachment_context": "Preparing attachments",
+        "combined_attachment_intelligence": "Synthesizing attachments",
+    }.get(agent_name, agent_name.replace("_", " ").title())
+
+
 def _public_run_status(status: RunStatus) -> str:
     return "completed" if status == RunStatus.SUCCEEDED else status.value
 
@@ -192,6 +232,7 @@ async def create_agent_run(
     workspace_id: UUID,
     payload: AgentRunCreateRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
@@ -263,6 +304,7 @@ async def create_agent_run(
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
     notice = _notice_for_mode(payload.mode)
+    async_requested = _async_requested(payload)
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -284,7 +326,7 @@ async def create_agent_run(
             "notice": notice,
             "options": _safe_run_options(payload),
         },
-        status=RunStatus.RUNNING,
+        status=RunStatus.QUEUED if async_requested else RunStatus.RUNNING,
         model_profile=model_profile,
         model_used=None,
         input_tokens=0,
@@ -345,6 +387,29 @@ async def create_agent_run(
         },
         request=request,
     )
+
+    if async_requested:
+        await db.commit()
+        await db.refresh(agent_run)
+        background_tasks.add_task(
+            _execute_agent_run_background,
+            db=db,
+            workspace=workspace,
+            current_user=current_user,
+            agent_run=agent_run,
+            payload=payload,
+            settings=settings,
+            llm_registry=llm_registry,
+            prompt_registry=prompt_registry,
+            evidence_toolset=evidence_toolset,
+            vision_provider=vision_provider,
+            run_prompt=run_prompt,
+            original_user_prompt=original_user_prompt,
+            resolved_prompt=resolved_prompt,
+            workflow=workflow,
+            workflow_audit_prefix=workflow_audit_prefix,
+        )
+        return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))
 
     context = AgentContext(
         db=db,
@@ -590,8 +655,272 @@ async def create_agent_run(
     return AgentRunResponse(agent_run=await _agent_run_out(db, agent_run))
 
 
+async def _execute_agent_run_background(
+    *,
+    db: AsyncSession,
+    workspace: Workspace,
+    current_user: User,
+    agent_run: AgentRun,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+    llm_registry: LLMRegistry,
+    prompt_registry: PromptRegistry,
+    evidence_toolset: ExternalEvidenceToolset,
+    vision_provider: VisionProvider,
+    run_prompt: str,
+    original_user_prompt: str,
+    resolved_prompt: str,
+    workflow: str,
+    workflow_audit_prefix: str,
+) -> None:
+    agent_run.status = RunStatus.RUNNING
+    agent_run.input_json = {**agent_run.input_json, "async_execution": True}
+    await db.commit()
+
+    context = AgentContext(
+        db=db,
+        workspace=workspace,
+        user=current_user,
+        llm=llm_registry,
+        prompts=prompt_registry,
+        settings=settings,
+        evidence_toolset=evidence_toolset,
+        vision_provider=vision_provider,
+    )
+    orchestrator = (
+        DatasetExplorerOrchestrator(context)
+        if payload.mode == AgentRunMode.DATASET_EXPLORER
+        else ImagingAssistantOrchestrator(context)
+        if payload.mode == AgentRunMode.IMAGING_ASSISTANT
+        else PDFIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.PDF_INTELLIGENCE
+        else CombinedAttachmentIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE
+        else ReportBuilderOrchestrator(context)
+        if payload.mode == AgentRunMode.REPORT_BUILDER
+        else ExperimentDesignerOrchestrator(context)
+        if payload.mode == AgentRunMode.EXPERIMENT_DESIGNER
+        else NoveltyRadarOrchestrator(context)
+        if payload.mode == AgentRunMode.NOVELTY_RADAR
+        else LiteratureIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE
+        else DiscoveryLabOrchestrator(context)
+    )
+    saved_report: Report | None = None
+    try:
+        if payload.mode == AgentRunMode.DATASET_EXPLORER:
+            dataset_profile = await _dataset_profile_for_payload(
+                db,
+                workspace_id=workspace.id,
+                payload=payload,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                dataset_profile=dataset_profile,
+            )
+            content_md = render_dataset_markdown(final_output)
+        elif payload.mode == AgentRunMode.IMAGING_ASSISTANT:
+            image_payload = await _image_payloads_for_agent_run(
+                db,
+                workspace_id=workspace.id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                image_payload=image_payload,
+            )
+            content_md = render_imaging_markdown(final_output)
+        elif payload.mode == AgentRunMode.PDF_INTELLIGENCE:
+            pdf_payloads = await _pdf_payloads_for_agent_run(
+                db,
+                workspace_id=workspace.id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                pdf_payloads=pdf_payloads,
+            )
+            content_md = render_pdf_markdown(final_output)
+        elif payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+            attachment_payload = await _combined_attachment_payload_for_agent_run(
+                db,
+                workspace_id=workspace.id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                attachment_payload=attachment_payload,
+            )
+            content_md = render_combined_attachment_markdown(final_output)
+        elif payload.mode == AgentRunMode.REPORT_BUILDER:
+            source_content = await _report_source_content_for_payload(
+                db,
+                workspace_id=workspace.id,
+                payload=payload,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                source_content=source_content,
+                report_type=_report_type_for_payload(payload),
+            )
+            content_md = render_report_markdown(final_output)
+            saved_report = Report(
+                workspace_id=workspace.id,
+                kind=_report_kind_for_payload(payload),
+                content_md=content_md,
+                status=ReportStatus.READY,
+            )
+            db.add(saved_report)
+            await db.flush()
+        elif payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                design_preference=_design_preference_for_payload(payload),
+                creativity_level=payload.creativity_level.value,
+            )
+            content_md = render_experiment_markdown(final_output)
+        elif payload.mode == AgentRunMode.NOVELTY_RADAR:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                strictness_level=payload.creativity_level.value,
+            )
+            content_md = render_novelty_markdown(final_output)
+        elif payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                focus_area=_literature_focus_for_payload(payload),
+            )
+            content_md = render_literature_markdown(final_output)
+        else:
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=run_prompt,
+                creativity_level=payload.creativity_level.value,
+            )
+            content_md = render_discovery_markdown(final_output)
+
+        evidence_status = resolve_evidence_status(output=final_output, agent_run=agent_run)
+        final_output["evidence_status"] = evidence_status
+        agent_run.input_json = {
+            **agent_run.input_json,
+            "evidence_status": evidence_status,
+        }
+        await update_memory_from_workflow(
+            db,
+            workspace_id=workspace.id,
+            agent_run=agent_run,
+            final_output=final_output,
+            original_user_prompt=original_user_prompt,
+            resolved_prompt=resolved_prompt,
+        )
+        await write_audit_log(
+            db,
+            action="workspace_research_state.update",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="workspace",
+            entity_id=workspace.id,
+            metadata={
+                "workspace_id": str(workspace.id),
+                "agent_run_id": str(agent_run.id),
+                "source_workflow": payload.mode.value,
+            },
+        )
+        assistant_message = Message(
+            workspace_id=workspace.id,
+            author_id=None,
+            role=MessageRole.ASSISTANT,
+            content_md=content_md,
+            agent_run_id=agent_run.id,
+        )
+        db.add(assistant_message)
+        await db.flush()
+        await write_audit_log(
+            db,
+            action="agent_run.complete",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace.id), "workflow": workflow},
+        )
+        await write_audit_log(
+            db,
+            action=f"{workflow_audit_prefix}.run.complete",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={
+                "workspace_id": str(workspace.id),
+                "evidence_status": evidence_status,
+            },
+        )
+        if saved_report is not None:
+            await write_audit_log(
+                db,
+                action="report.create",
+                actor_kind="system",
+                actor_user_id=current_user.id,
+                entity_type="report",
+                entity_id=saved_report.id,
+                metadata={
+                    "workspace_id": str(workspace.id),
+                    "agent_run_id": str(agent_run.id),
+                    "report_type": final_output.get("report_type"),
+                },
+            )
+    except Exception as exc:
+        logger.exception(
+            "agent_run_failed",
+            extra={
+                "agent_run_id": str(agent_run.id),
+                "workspace_id": str(workspace.id),
+                "mode": payload.mode.value,
+            },
+        )
+        if saved_report is not None:
+            await db.delete(saved_report)
+        agent_run.status = RunStatus.FAILED
+        agent_run.error = _safe_agent_run_error(payload.mode, exc)
+        agent_run.finished_at = datetime.now(UTC)
+        await write_audit_log(
+            db,
+            action="agent_run.fail",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace.id), "workflow": workflow},
+        )
+        await write_audit_log(
+            db,
+            action=f"{workflow_audit_prefix}.run.fail",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="agent_run",
+            entity_id=agent_run.id,
+            metadata={"workspace_id": str(workspace.id)},
+        )
+    await db.commit()
+
+
 def _workflow_for_mode(mode: AgentRunMode) -> str:
     return mode.value
+
+
+def _async_requested(payload: AgentRunCreateRequest) -> bool:
+    if not isinstance(payload.options, dict):
+        return False
+    return bool(payload.options.get("async") or payload.options.get("async_execution"))
 
 
 def _model_profile_for_mode(mode: AgentRunMode) -> str:
@@ -659,10 +988,7 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
 
 def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
     if mode == AgentRunMode.IMAGING_ASSISTANT:
-        return (
-            "Imaging analysis could not be completed. Review the vision provider "
-            "configuration and try again."
-        )
+        return IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "PDF Intelligence could not be completed. Check the PDF files and provider configuration."
     if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
@@ -678,6 +1004,8 @@ def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
 def _safe_public_run_error(error: str | None) -> str | None:
     if not error:
         return None
+    if error == IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE:
+        return IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE
     return "Run failed. Please review server logs or try again."
 
 
@@ -1143,47 +1471,112 @@ async def stream_agent_run(
     agent_run = await _get_agent_run_or_404(db, agent_run_id)
     workspace = await _get_workspace_or_404(db, agent_run.workspace_id)
     await ensure_can_read_workspace(db, user=current_user, workspace=workspace)
-    agent_run_out = await _agent_run_out(db, agent_run)
 
     async def event_generator():
+        seen_run_started = False
+        seen_step_started: set[str] = set()
+        seen_step_completed: set[str] = set()
+        seen_tool_called: set[str] = set()
+        seen_tool_completed: set[str] = set()
+
         yield _sse_event(
-            "run.started",
-            {"agent_run_id": agent_run_out.id, "status": agent_run_out.status},
+            "run.queued",
+            {"agent_run_id": str(agent_run_id), "status": _public_run_status(agent_run.status)},
         )
-        for step in agent_run_out.steps:
-            yield _sse_event(
-                "step.started",
-                {
-                    "agent_run_id": agent_run_out.id,
-                    "step_id": step.id,
-                    "agent_name": step.agent_name,
-                },
-            )
-            for tool_call in step.tool_calls:
+
+        while True:
+            db.expire_all()
+            refreshed_run = await _get_agent_run_or_404(db, agent_run_id)
+            agent_run_out = await _agent_run_out(db, refreshed_run)
+
+            if agent_run_out.status in {"running", "completed", "failed"} and not seen_run_started:
+                seen_run_started = True
                 yield _sse_event(
-                    "tool.called",
+                    "run.started",
+                    {"agent_run_id": agent_run_out.id, "status": agent_run_out.status},
+                )
+
+            for step in agent_run_out.steps:
+                step_id = str(step.id)
+                label = _progress_label_for_agent(step.agent_name)
+                if step_id not in seen_step_started:
+                    seen_step_started.add(step_id)
+                    yield _sse_event(
+                        "step.started",
+                        {
+                            "agent_run_id": agent_run_out.id,
+                            "step_id": step.id,
+                            "agent_name": step.agent_name,
+                            "label": label,
+                        },
+                    )
+                for tool_call in step.tool_calls:
+                    tool_id = str(tool_call.id)
+                    if tool_id not in seen_tool_called:
+                        seen_tool_called.add(tool_id)
+                        yield _sse_event(
+                            "tool.called",
+                            {
+                                "agent_run_id": agent_run_out.id,
+                                "step_id": step.id,
+                                "tool_call_id": tool_call.id,
+                                "tool_name": tool_call.tool_name,
+                                "is_stubbed": tool_call.is_stubbed,
+                                "label": "Checking evidence source",
+                            },
+                        )
+                    if tool_id not in seen_tool_completed:
+                        seen_tool_completed.add(tool_id)
+                        yield _sse_event(
+                            "tool.completed",
+                            {
+                                "agent_run_id": agent_run_out.id,
+                                "step_id": step.id,
+                                "tool_call_id": tool_call.id,
+                                "tool_name": tool_call.tool_name,
+                                "is_stubbed": tool_call.is_stubbed,
+                                "latency_ms": tool_call.latency_ms,
+                                "error": tool_call.error,
+                                "label": "Evidence source returned",
+                            },
+                        )
+                if step.status in {"succeeded", "failed", "skipped"} and step_id not in seen_step_completed:
+                    seen_step_completed.add(step_id)
+                    yield _sse_event(
+                        "step.completed",
+                        {
+                            "agent_run_id": agent_run_out.id,
+                            "step_id": step.id,
+                            "agent_name": step.agent_name,
+                            "status": step.status,
+                            "duration_ms": _duration_ms(step.started_at, step.finished_at),
+                            "label": label,
+                        },
+                    )
+
+            if agent_run_out.status == RunStatus.FAILED.value:
+                yield _sse_event(
+                    "run.failed",
                     {
                         "agent_run_id": agent_run_out.id,
-                        "step_id": step.id,
-                        "tool_name": tool_call.tool_name,
-                        "is_stubbed": tool_call.is_stubbed,
+                        "error": agent_run_out.error,
+                        "status": agent_run_out.status,
                     },
                 )
-            yield _sse_event(
-                "step.completed",
-                {"agent_run_id": agent_run_out.id, "step_id": step.id, "status": step.status},
-            )
-            await asyncio.sleep(0)
-
-        if agent_run_out.status == RunStatus.FAILED.value:
-            yield _sse_event(
-                "run.failed",
-                {"agent_run_id": agent_run_out.id, "error": agent_run_out.error},
-            )
-        else:
-            yield _sse_event(
-                "run.completed",
-                {"agent_run_id": agent_run_out.id, "status": agent_run_out.status},
-            )
+                break
+            if agent_run_out.status == "completed":
+                yield _sse_event(
+                    "run.completed",
+                    {
+                        "agent_run_id": agent_run_out.id,
+                        "status": agent_run_out.status,
+                        "duration_ms": _duration_ms(
+                            agent_run_out.started_at,
+                            agent_run_out.finished_at,
+                        ),
+                    },
+                )
+                break
+            await asyncio.sleep(0.75)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")

@@ -57,6 +57,18 @@ const MAX_ATTACHMENTS = 5;
 const MAX_TOTAL_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 const LOCAL_TURNS_STORAGE_PREFIX = "dasman.chat.localTurns.";
 
+function streamEventLabel(eventName: string, data: Record<string, unknown>) {
+  if (typeof data.label === "string") return data.label;
+  if (eventName === "run.queued") return "Queued workflow";
+  if (eventName === "run.started") return "Starting workflow";
+  if (eventName === "run.completed") return "Final brief ready";
+  if (eventName === "run.failed") return "Workflow failed";
+  if (typeof data.agent_name === "string") {
+    return data.agent_name.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  }
+  return eventName;
+}
+
 export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const {
@@ -234,28 +246,39 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     suggestedRun: IntentClassifyResponse["suggested_run"];
   }) {
     if (!suggestedRun) return;
+    const asyncSuggestedRun = {
+      ...suggestedRun,
+      options: {
+        ...(suggestedRun.options ?? {}),
+        async_execution: true,
+      },
+    };
     const response = await apiRequest<{ agent_run: AgentRun }>(
       `/api/workspaces/${workspaceId}/agent-runs`,
       {
         method: "POST",
         token,
-        body: JSON.stringify(suggestedRun),
+        body: JSON.stringify(asyncSuggestedRun),
       },
     );
     setLatestRun(response.agent_run);
     await loadMessages();
 
-    // Replay the run timeline as stream events for the right panel.
-    streamAgentRun(response.agent_run.id, token, (eventName, data) => {
-      const label =
-        typeof data?.agent_name === "string"
-          ? `${eventName}: ${data.agent_name}`
-          : eventName;
+    await streamAgentRun(response.agent_run.id, token, (eventName, data) => {
+      const label = streamEventLabel(eventName, data);
+      setPendingAssistantLabel(label);
       setStreamEvents((current) => [...current, label]);
-    }).catch(() => undefined);
+    });
 
-    if (response.agent_run.status === "failed") {
-      setRunError(response.agent_run.error ?? "Run failed.");
+    const finalResponse = await apiRequest<{ agent_run: AgentRun }>(
+      `/api/agent-runs/${response.agent_run.id}`,
+      { token },
+    );
+    setLatestRun(finalResponse.agent_run);
+    await loadMessages();
+
+    if (finalResponse.agent_run.status === "failed") {
+      setRunError(finalResponse.agent_run.error ?? "Run failed.");
     }
   }
 

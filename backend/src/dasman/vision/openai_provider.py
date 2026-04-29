@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -11,15 +12,26 @@ from dasman.llm.openai_provider import (
     READ_TIMEOUT_RETRY_ATTEMPTS,
     _responses_json_object_format,
     _response_output_text,
-    _safe_openai_error_hint,
-    _uses_responses_api,
 )
-from dasman.vision.provider import VisionCompletion
+from dasman.vision.provider import IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE, VisionCompletion
+
+RESPONSES_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
+IMAGE_SIGNATURES = {
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/webp": b"RIFF",
+}
 
 
 class OpenAIVisionProvider:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
+    ) -> None:
         self.settings = settings
+        self.transport_factory = transport_factory
 
     async def analyze_image(
         self,
@@ -43,88 +55,26 @@ class OpenAIVisionProvider:
         except RuntimeError as exc:
             raise LLMConfigurationError(str(exc)) from exc
 
-        encoded_images = [
-            (base64.b64encode(image_path.read_bytes()).decode("ascii"), mime)
-            for image_path, mime in images
-        ]
-        if _uses_responses_api(model):
-            return await self._analyze_with_responses_api(
-                model=model,
-                encoded_images=encoded_images,
-                prompt=prompt,
-            )
-        return await self._analyze_with_chat_completions(
+        image_data_urls = [_image_data_url(image_path=image_path, mime=mime) for image_path, mime in images]
+        return await self._analyze_with_responses_api(
             model=model,
-            encoded_images=encoded_images,
+            image_data_urls=image_data_urls,
             prompt=prompt,
-        )
-
-    async def _analyze_with_chat_completions(
-        self,
-        *,
-        model: str,
-        encoded_images: list[tuple[str, str]],
-        prompt: str,
-    ) -> VisionCompletion:
-        content: list[dict] = [{"type": "text", "text": prompt}]
-        for encoded_image, mime in encoded_images:
-            content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime};base64,{encoded_image}"},
-                }
-            )
-        payload = {
-            "model": model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": content,
-                }
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.2,
-        }
-
-        response = await self._post_openai(
-            endpoint="chat/completions",
-            payload=payload,
-            model=model,
-            provider_label="OpenAI vision provider",
-            config_hint=(
-                "Set OPENAI_MODEL_VISION in .env to a vision-capable model "
-                "available to your OpenAI account."
-            ),
-            timeout_seconds=self.settings.openai_timeout_vision_seconds,
-        )
-
-        data = response.json()
-        usage = data.get("usage", {})
-        choice = data.get("choices", [{}])[0]
-        content = choice.get("message", {}).get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise LLMProviderError("OpenAI vision provider returned an empty completion")
-
-        return VisionCompletion(
-            content=content,
-            model=data.get("model", model),
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
         )
 
     async def _analyze_with_responses_api(
         self,
         *,
         model: str,
-        encoded_images: list[tuple[str, str]],
+        image_data_urls: list[str],
         prompt: str,
     ) -> VisionCompletion:
         content: list[dict] = [{"type": "input_text", "text": prompt}]
-        for encoded_image, mime in encoded_images:
+        for image_data_url in image_data_urls:
             content.append(
                 {
                     "type": "input_image",
-                    "image_url": f"data:{mime};base64,{encoded_image}",
+                    "image_url": image_data_url,
                     "detail": "high",
                 }
             )
@@ -142,12 +92,7 @@ class OpenAIVisionProvider:
         response = await self._post_openai(
             endpoint="responses",
             payload=payload,
-            model=model,
             provider_label="OpenAI vision provider",
-            config_hint=(
-                "Set OPENAI_MODEL_VISION in .env to a vision-capable Responses API "
-                "model available to your OpenAI account."
-            ),
             timeout_seconds=self.settings.openai_timeout_vision_seconds,
         )
 
@@ -168,14 +113,13 @@ class OpenAIVisionProvider:
         *,
         endpoint: str,
         payload: dict,
-        model: str,
         provider_label: str,
-        config_hint: str,
         timeout_seconds: float,
     ) -> httpx.Response:
         for attempt in range(READ_TIMEOUT_RETRY_ATTEMPTS + 1):
             try:
-                async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                transport = self.transport_factory() if self.transport_factory else None
+                async with httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client:
                     response = await client.post(
                         f"{self.settings.openai_base_url.rstrip('/')}/{endpoint}",
                         headers={
@@ -197,18 +141,36 @@ class OpenAIVisionProvider:
                 ) from exc
 
         if response.status_code == 401:
-            raise LLMConfigurationError(
-                f"{provider_label} rejected the API key. Verify OPENAI_API_KEY in .env."
-            )
+            raise LLMConfigurationError(IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE)
         if response.status_code in {400, 404}:
-            error_hint = _safe_openai_error_hint(response)
-            raise LLMConfigurationError(
-                f"{provider_label} rejected the configured model '{model}' "
-                f"for /v1/{endpoint}. {error_hint} {config_hint}"
-            )
+            raise LLMConfigurationError(IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE)
         if response.status_code >= 400:
-            error_hint = _safe_openai_error_hint(response)
-            raise LLMProviderError(
-                f"{provider_label} returned HTTP {response.status_code}. {error_hint}"
-            )
+            raise LLMProviderError(f"{provider_label} returned HTTP {response.status_code}.")
         return response
+
+
+def _image_data_url(*, image_path: Path, mime: str) -> str:
+    normalized_mime = _normalized_image_mime(mime)
+    image_bytes = image_path.read_bytes()
+    detected_mime = _detect_image_mime(image_bytes)
+    if normalized_mime not in RESPONSES_IMAGE_MIME_TYPES or detected_mime != normalized_mime:
+        raise LLMConfigurationError(IMAGE_ANALYSIS_NOT_CONFIGURED_MESSAGE)
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    return f"data:{normalized_mime};base64,{encoded}"
+
+
+def _normalized_image_mime(mime: str) -> str:
+    normalized = (mime or "").strip().lower()
+    if normalized == "image/jpg":
+        return "image/jpeg"
+    return normalized
+
+
+def _detect_image_mime(image_bytes: bytes) -> str | None:
+    if image_bytes.startswith(IMAGE_SIGNATURES["image/png"]):
+        return "image/png"
+    if image_bytes.startswith(IMAGE_SIGNATURES["image/jpeg"]):
+        return "image/jpeg"
+    if image_bytes.startswith(IMAGE_SIGNATURES["image/webp"]) and image_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return None
