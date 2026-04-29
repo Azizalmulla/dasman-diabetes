@@ -52,6 +52,27 @@ def test_production_rejects_default_jwt_secret() -> None:
         create_app(settings)
 
 
+def test_production_rejects_wildcard_cors() -> None:
+    settings = Settings(app_env="production", jwt_secret_key="x" * 64, cors_origins="*")
+
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
+        create_app(settings)
+
+
+def test_runtime_validation_requires_database_and_storage_config() -> None:
+    settings = Settings(database_url="", local_storage_root="")
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        create_app(settings)
+
+
+def test_runtime_validation_rejects_invalid_payload_limits() -> None:
+    settings = Settings(max_agent_prompt_chars=0)
+
+    with pytest.raises(RuntimeError, match="MAX_AGENT_PROMPT_CHARS"):
+        create_app(settings)
+
+
 def test_production_accepts_strong_jwt_secret() -> None:
     settings = Settings(app_env="production", jwt_secret_key="x" * 64)
 

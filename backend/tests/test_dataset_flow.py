@@ -114,7 +114,9 @@ async def client(sessionmaker_fixture: async_sessionmaker, tmp_path) -> AsyncIte
     app.dependency_overrides[get_db_session] = override_get_db_session
     app.dependency_overrides[get_llm_registry] = override_get_llm_registry
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as test_client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as test_client:
         yield test_client
 
 
@@ -150,7 +152,9 @@ async def upload_csv(client: AsyncClient, auth_response: dict, workspace_id: str
     response = await client.post(
         f"/api/workspaces/{workspace_id}/datasets/upload",
         headers=auth_headers(auth_response),
-        files={"upload": ("diabetes.csv", b"age,hba1c,group\n40,7.2,A\n50,,B\n60,9.1,A\n", "text/csv")},
+        files={
+            "upload": ("diabetes.csv", b"age,hba1c,group\n40,7.2,A\n50,,B\n60,9.1,A\n", "text/csv")
+        },
     )
     assert response.status_code == 201, response.text
     return response.json()["dataset"]
@@ -237,7 +241,9 @@ async def test_dataset_upload_requires_access_and_viewer_cannot_upload(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -417,7 +423,9 @@ async def test_viewer_cannot_create_analysis_job(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(

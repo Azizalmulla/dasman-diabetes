@@ -51,8 +51,12 @@ class AgentRun(UUIDPrimaryKeyMixin, Base):
     )
     model_profile: Mapped[str | None] = mapped_column(String(128), nullable=True)
     model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     estimated_cost: Mapped[Decimal] = mapped_column(
         Numeric(12, 6),
         nullable=False,
@@ -66,9 +70,7 @@ class AgentRun(UUIDPrimaryKeyMixin, Base):
 
 class AgentStep(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "agent_steps"
-    __table_args__ = (
-        Index("ix_agent_steps_run_ordinal", "agent_run_id", "ordinal"),
-    )
+    __table_args__ = (Index("ix_agent_steps_run_ordinal", "agent_run_id", "ordinal"),)
 
     agent_run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -114,9 +116,7 @@ class ToolCall(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class PromptVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "prompt_versions"
-    __table_args__ = (
-        Index("ix_prompt_versions_name_version", "name", "version", unique=True),
-    )
+    __table_args__ = (Index("ix_prompt_versions_name_version", "name", "version", unique=True),)
 
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     version: Mapped[str] = mapped_column(String(64), nullable=False)

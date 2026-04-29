@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -59,6 +60,8 @@ from dasman.schemas.agent_run import (
 )
 
 router = APIRouter(tags=["agent-runs"])
+logger = logging.getLogger("dasman.agent_runs")
+
 
 def get_llm_registry(settings: Settings = Depends(get_settings)) -> LLMRegistry:
     return build_llm_registry(settings)
@@ -109,7 +112,7 @@ def _tool_call_out(tool_call: ToolCall) -> ToolCallOut:
         output_json=tool_call.output_json,
         latency_ms=tool_call.latency_ms,
         estimated_cost=tool_call.estimated_cost,
-        error=tool_call.error,
+        error=_safe_step_or_tool_error(tool_call.error),
         created_at=tool_call.created_at,
     )
 
@@ -144,7 +147,7 @@ async def _agent_run_out(db: AsyncSession, agent_run: AgentRun) -> AgentRunOut:
         estimated_cost=agent_run.estimated_cost,
         started_at=agent_run.started_at,
         finished_at=agent_run.finished_at,
-        error=agent_run.error,
+        error=_safe_public_run_error(agent_run.error),
         steps=[
             AgentStepOut(
                 id=step.id,
@@ -158,7 +161,7 @@ async def _agent_run_out(db: AsyncSession, agent_run: AgentRun) -> AgentRunOut:
                 prompt_version=step.prompt_version,
                 started_at=step.started_at,
                 finished_at=step.finished_at,
-                error=step.error,
+                error=_safe_step_or_tool_error(step.error),
                 tool_calls=[_tool_call_out(tool_call) for tool_call in tool_calls_by_step[step.id]],
             )
             for step in steps
@@ -206,6 +209,11 @@ async def create_agent_run(
                 "Experiment Designer, Report Builder, Dataset Explorer, and Imaging Assistant "
                 "runs are supported"
             ),
+        )
+    if len(payload.prompt.strip()) > settings.max_agent_prompt_chars:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Prompt exceeds the configured limit of {settings.max_agent_prompt_chars} characters",
         )
     if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
         await _validate_image_reference_for_payload(
@@ -440,6 +448,14 @@ async def create_agent_run(
                 request=request,
             )
     except Exception as exc:
+        logger.exception(
+            "agent_run_failed",
+            extra={
+                "agent_run_id": str(agent_run.id),
+                "workspace_id": str(workspace_id),
+                "mode": payload.mode.value,
+            },
+        )
         if saved_report is not None:
             await db.delete(saved_report)
             saved_report = None
@@ -541,11 +557,25 @@ def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
             "Imaging analysis could not be completed. Review the vision provider "
             "configuration and try again."
         )
-    return str(exc)
+    if mode == AgentRunMode.DATASET_EXPLORER:
+        return "Dataset Explorer could not be completed. Check the dataset profile and try again."
+    return "Agent run could not be completed. Check configuration and try again."
+
+
+def _safe_public_run_error(error: str | None) -> str | None:
+    if not error:
+        return None
+    return "Run failed. Please review server logs or try again."
+
+
+def _safe_step_or_tool_error(error: str | None) -> str | None:
+    return "Step failed. Review server logs for technical details." if error else None
 
 
 def _design_preference_for_payload(payload: AgentRunCreateRequest) -> str:
-    preference = payload.options.get("study_preference") if isinstance(payload.options, dict) else None
+    preference = (
+        payload.options.get("study_preference") if isinstance(payload.options, dict) else None
+    )
     allowed = {"observational", "retrospective", "prospective", "pilot", "let_ai_choose"}
     preference = str(preference or "let_ai_choose")
     return preference if preference in allowed else "let_ai_choose"
@@ -562,7 +592,9 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
             "use_workspace_outputs": str(_use_workspace_outputs(payload)).lower(),
         }
     if payload.mode == AgentRunMode.DATASET_EXPLORER:
-        dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
+        dataset_id = (
+            payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
+        )
         return {"dataset_id": str(dataset_id or "")}
     if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
         image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
@@ -667,7 +699,9 @@ async def _dataset_profile_for_payload(
         ) from exc
 
     result = await db.execute(
-        select(Dataset, File).join(File, Dataset.file_id == File.id).where(Dataset.id == dataset_uuid)
+        select(Dataset, File)
+        .join(File, Dataset.file_id == File.id)
+        .where(Dataset.id == dataset_uuid)
     )
     row = result.one_or_none()
     if row is None:
@@ -790,7 +824,11 @@ async def stream_agent_run(
         for step in agent_run_out.steps:
             yield _sse_event(
                 "step.started",
-                {"agent_run_id": agent_run_out.id, "step_id": step.id, "agent_name": step.agent_name},
+                {
+                    "agent_run_id": agent_run_out.id,
+                    "step_id": step.id,
+                    "agent_name": step.agent_name,
+                },
             )
             for tool_call in step.tool_calls:
                 yield _sse_event(

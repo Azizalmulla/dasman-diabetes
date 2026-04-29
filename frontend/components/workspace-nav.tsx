@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 const modules = [
   { id: "overview", label: "Overview", href: "" },
   { id: "discovery-lab", label: "Discovery Lab", href: "discovery-lab" },
@@ -18,7 +20,7 @@ export function WorkspaceNav({ workspaceId, active }: { workspaceId: string; act
         const href = item.href ? `/workspaces/${workspaceId}/${item.href}` : `/workspaces/${workspaceId}`;
         const isActive = active === item.id;
         return (
-          <a
+          <Link
             className={`whitespace-nowrap rounded-xl px-3 py-2 ${
               isActive ? "bg-cyan-300 text-slate-950" : "text-slate-300 hover:bg-slate-800"
             }`}
@@ -26,7 +28,7 @@ export function WorkspaceNav({ workspaceId, active }: { workspaceId: string; act
             key={item.id}
           >
             {item.label}
-          </a>
+          </Link>
         );
       })}
     </nav>

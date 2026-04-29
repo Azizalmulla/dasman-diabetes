@@ -215,8 +215,10 @@ async def login(
     )
     user = result.scalar_one_or_none()
 
-    if user is None or user.status != UserStatus.ACTIVE or not verify_password(
-        payload.password, user.password_hash
+    if (
+        user is None
+        or user.status != UserStatus.ACTIVE
+        or not verify_password(payload.password, user.password_hash)
     ):
         await write_audit_log(
             db,
@@ -272,7 +274,9 @@ async def refresh(
             request=request,
         )
         await db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token"
+        )
 
     token_hash = hash_token(payload.refresh_token)
     token_result = await db.execute(
@@ -295,7 +299,9 @@ async def refresh(
             request=request,
         )
         await db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token"
+        )
 
     token_record.revoked_at = datetime.now(UTC)
     access_token = create_access_token(user.id, settings)

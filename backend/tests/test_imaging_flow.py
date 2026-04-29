@@ -446,10 +446,7 @@ async def test_imaging_run_fails_cleanly_when_vision_provider_unconfigured(
     agent_run = response.json()["agent_run"]
     assert agent_run["status"] == "failed"
     assert "OPENAI_API_KEY" not in agent_run["error"]
-    assert agent_run["error"] == (
-        "Imaging analysis could not be completed. Review the vision provider "
-        "configuration and try again."
-    )
+    assert agent_run["error"] == "Run failed. Please review server logs or try again."
     assert [step["agent_name"] for step in agent_run["steps"]] == [
         "image_context",
         "vision_analysis",

@@ -124,9 +124,7 @@ async def test_clinical_trials_adapter_normalizes_response() -> None:
                                 "studyFirstSubmitDate": "2024-01-01",
                             },
                             "conditionsModule": {"conditions": ["Type 2 Diabetes"]},
-                            "armsInterventionsModule": {
-                                "interventions": [{"name": "Metformin"}]
-                            },
+                            "armsInterventionsModule": {"interventions": [{"name": "Metformin"}]},
                             "descriptionModule": {"briefSummary": "Trial summary"},
                         }
                     }

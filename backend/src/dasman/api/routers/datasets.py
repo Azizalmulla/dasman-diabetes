@@ -7,7 +7,15 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File as UploadFileParam, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File as UploadFileParam,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -138,7 +146,9 @@ async def upload_dataset(
     _validate_dataset_upload(upload)
     content = await upload.read()
     if len(content) > settings.dataset_max_upload_bytes:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File too large")
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File too large"
+        )
 
     storage_uri, sha256 = save_workspace_file(
         storage_root=settings.local_storage_root,
@@ -290,7 +300,10 @@ async def profile_dataset(
             actor_user_id=current_user.id,
             entity_type="dataset",
             entity_id=dataset.id,
-            metadata={"workspace_id": str(file_record.workspace_id), "status": dataset.status.value},
+            metadata={
+                "workspace_id": str(file_record.workspace_id),
+                "status": dataset.status.value,
+            },
             request=request,
         )
         await db.commit()
@@ -376,6 +389,7 @@ async def create_analysis_job(
             prompts=prompts,
             dataset_profile=dataset.profile_json,
             computed_result=computed_result,
+            max_payload_chars=settings.max_llm_payload_chars,
         )
         analysis_job.analysis_type = computed_result["analysis_type"]
         analysis_job.selected_variables_json = computed_result["selected_variables"]
@@ -569,12 +583,12 @@ def _bars_to_svg(title: Any, bars_value: Any) -> str | None:
         width = max(2, int((bar["count"] / max_count) * 460))
         rows.append(
             f'<text x="16" y="{y + 13}" font-size="11" fill="#cbd5e1">'
-            f'{escape(bar["label"][:40])}</text>'
+            f"{escape(bar['label'][:40])}</text>"
         )
         rows.append(f'<rect x="170" y="{y}" width="{width}" height="16" fill="#67e8f9" rx="4" />')
         rows.append(
             f'<text x="{180 + width}" y="{y + 13}" font-size="11" fill="#cbd5e1">'
-            f'{int(bar["count"])}</text>'
+            f"{int(bar['count'])}</text>"
         )
     height = 80 + len(bars) * 24
     return (
@@ -582,7 +596,7 @@ def _bars_to_svg(title: Any, bars_value: Any) -> str | None:
         f'viewBox="0 0 700 {height}">'
         '<rect width="100%" height="100%" fill="#020617" />'
         f'<text x="16" y="28" font-size="18" fill="#f8fafc">{escape(str(title or "Chart"))}</text>'
-        f'{"".join(rows)}</svg>'
+        f"{''.join(rows)}</svg>"
     )
 
 
@@ -597,7 +611,9 @@ def _scatter_to_svg(chart: dict[str, Any]) -> str | None:
             "count": int(item.get("count") or 0),
         }
         for item in cells_value
-        if isinstance(item, dict) and item.get("x_bin") is not None and item.get("y_bin") is not None
+        if isinstance(item, dict)
+        and item.get("x_bin") is not None
+        and item.get("y_bin") is not None
     ][:100]
     if not cells:
         return None
@@ -618,7 +634,7 @@ def _scatter_to_svg(chart: dict[str, Any]) -> str | None:
         f'<text x="16" y="28" font-size="18" fill="#f8fafc">{title}</text>'
         '<line x1="70" y1="360" x2="630" y2="360" stroke="#475569" />'
         '<line x1="70" y1="60" x2="70" y2="360" stroke="#475569" />'
-        f'{"".join(circles)}</svg>'
+        f"{''.join(circles)}</svg>"
     )
 
 
@@ -628,6 +644,7 @@ async def _interpret_analysis_result(
     prompts: PromptRegistry,
     dataset_profile: dict[str, Any],
     computed_result: dict[str, Any],
+    max_payload_chars: int,
 ) -> dict[str, Any]:
     prompt = prompts.get("dataset_analysis_interpretation")
     payload = {
@@ -639,11 +656,16 @@ async def _interpret_analysis_result(
             "only_computed_results_and_profile_summary": True,
         },
     }
+    payload_json = json.dumps(payload, sort_keys=True)
+    if len(payload_json) > max_payload_chars:
+        raise DatasetAnalysisError(
+            f"Analysis interpretation payload exceeds configured limit of {max_payload_chars} characters"
+        )
     completion = await llm.provider.complete(
         model=llm.models.main,
         messages=[
             LLMMessage(role="system", content=prompt.template),
-            LLMMessage(role="user", content=json.dumps(payload, sort_keys=True)),
+            LLMMessage(role="user", content=payload_json),
         ],
         response_format="json_object",
         temperature=0.2,
@@ -670,7 +692,9 @@ def _normalize_analysis_interpretation(output: dict[str, Any]) -> dict[str, Any]
         "cleaning_or_quality_notes": _safe_analysis_string_list(
             output.get("cleaning_or_quality_notes")
         ),
-        "suggested_next_analyses": _safe_analysis_string_list(output.get("suggested_next_analyses")),
+        "suggested_next_analyses": _safe_analysis_string_list(
+            output.get("suggested_next_analyses")
+        ),
         "safety_note": _safe_analysis_text(
             output.get("safety_note"),
             "Research support only. Do not use this output for patient-specific conclusions.",

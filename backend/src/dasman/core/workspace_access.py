@@ -80,6 +80,10 @@ async def ensure_can_read_workspace(db: AsyncSession, *, user: User, workspace: 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
 
-async def ensure_can_manage_workspace(db: AsyncSession, *, user: User, workspace: Workspace) -> None:
+async def ensure_can_manage_workspace(
+    db: AsyncSession, *, user: User, workspace: Workspace
+) -> None:
     if not await can_manage_workspace(db, user=user, workspace=workspace):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+        )

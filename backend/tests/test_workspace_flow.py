@@ -152,7 +152,9 @@ async def test_viewer_cannot_create_or_update_workspace(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(

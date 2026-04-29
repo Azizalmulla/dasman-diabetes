@@ -79,7 +79,9 @@ class BaseHTTPAdapter(ExternalEvidenceAdapter):
         for attempt in range(2):
             try:
                 transport = self.transport_factory() if self.transport_factory else None
-                async with httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client:
+                async with httpx.AsyncClient(
+                    timeout=timeout_seconds, transport=transport
+                ) as client:
                     response = await client.request(
                         method,
                         url,
@@ -153,9 +155,7 @@ class PubMedAdapter(BaseHTTPAdapter):
 
         xml_text = await self._get_text(
             self.fetch_url,
-            params=self._ncbi_params(
-                {"db": "pubmed", "id": ",".join(pmids), "retmode": "xml"}
-            ),
+            params=self._ncbi_params({"db": "pubmed", "id": ",".join(pmids), "retmode": "xml"}),
             timeout_seconds=timeout_seconds,
         )
         items = _parse_pubmed_xml(xml_text, query=query)
@@ -424,13 +424,11 @@ def _normalize_clinical_trial(study: dict[str, Any], *, now: datetime) -> Extern
         source_type="clinical_trials",
         source_name="ClinicalTrials.gov",
         title=(
-            _clean_text(identification.get("briefTitle"))
-            or "Untitled ClinicalTrials.gov result"
+            _clean_text(identification.get("briefTitle")) or "Untitled ClinicalTrials.gov result"
         ),
         abstract_or_summary=_clean_text(description.get("briefSummary")),
         year_or_date=(
-            status.get("studyFirstSubmitDate")
-            or status.get("startDateStruct", {}).get("date")
+            status.get("studyFirstSubmitDate") or status.get("startDateStruct", {}).get("date")
         ),
         url=f"https://clinicaltrials.gov/study/{nct_id}" if nct_id else None,
         external_id=nct_id,

@@ -17,10 +17,13 @@ def profile_dataset_file(path: Path) -> dict[str, Any]:
         )
     try:
         dataframe = _read_dataframe(path)
-    except Exception as exc:
+    except Exception:
         return {
             "status": "failed",
-            "warnings": [*warnings, f"Could not parse dataset: {exc}"],
+            "warnings": [
+                *warnings,
+                "Could not parse dataset. Confirm the file is a valid CSV or Excel workbook.",
+            ],
             "columns": [],
         }
 

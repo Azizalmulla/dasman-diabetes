@@ -22,8 +22,10 @@ class OpenAIVisionProvider:
         mime: str,
         prompt: str,
     ) -> VisionCompletion:
-        if not self.settings.openai_api_key:
-            raise LLMConfigurationError("OPENAI_API_KEY is required for vision calls")
+        try:
+            self.settings.validate_vision_runtime()
+        except RuntimeError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
 
         encoded_image = base64.b64encode(image_path.read_bytes()).decode("ascii")
         payload = {

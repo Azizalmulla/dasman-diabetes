@@ -12,7 +12,12 @@ from dasman.db.models.enums import MessageRole
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
-from dasman.schemas.message import MessageCreateRequest, MessageListResponse, MessageOut, MessageResponse
+from dasman.schemas.message import (
+    MessageCreateRequest,
+    MessageListResponse,
+    MessageOut,
+    MessageResponse,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/messages", tags=["messages"])
 
@@ -48,7 +53,9 @@ async def list_messages(
     await ensure_can_read_workspace(db, user=current_user, workspace=workspace)
 
     result = await db.execute(
-        select(Message).where(Message.workspace_id == workspace_id).order_by(Message.created_at.asc())
+        select(Message)
+        .where(Message.workspace_id == workspace_id)
+        .order_by(Message.created_at.asc())
     )
     return MessageListResponse(messages=[message_out(message) for message in result.scalars()])
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -95,6 +96,7 @@ IMAGING_LIMITATION = (
     "Imaging Assistant produces research-support visual observations only. It is not diagnostic, "
     "does not establish a person-specific condition, and does not provide treatment advice."
 )
+logger = logging.getLogger("dasman.agents")
 
 
 @dataclass
@@ -113,7 +115,9 @@ class DiscoveryLabOrchestrator:
     def __init__(self, context: AgentContext) -> None:
         self.context = context
 
-    async def run(self, agent_run: AgentRun, *, prompt: str, creativity_level: str) -> dict[str, Any]:
+    async def run(
+        self, agent_run: AgentRun, *, prompt: str, creativity_level: str
+    ) -> dict[str, Any]:
         try:
             router_output = await self._run_llm_step(
                 agent_run,
@@ -227,19 +231,31 @@ class DiscoveryLabOrchestrator:
         await self.context.db.flush()
 
         try:
+            payload_json = _payload_json_for_llm(
+                user_payload,
+                max_chars=self.context.settings.max_llm_payload_chars,
+            )
             completion = await self.context.llm.provider.complete(
                 model=model,
                 messages=[
                     LLMMessage(role="system", content=prompt_template.template),
-                    LLMMessage(role="user", content=json.dumps(user_payload, default=str)),
+                    LLMMessage(role="user", content=payload_json),
                 ],
                 response_format="json",
                 temperature=0.4,
             )
             output = _loads_json_object(completion.content)
-        except Exception as exc:
+        except Exception:
+            logger.exception(
+                "llm_step_failed",
+                extra={
+                    "agent_run_id": str(agent_run.id),
+                    "agent_name": agent_name,
+                    "prompt_name": prompt_template.name,
+                },
+            )
             step.status = StepStatus.FAILED
-            step.error = str(exc)
+            step.error = "LLM step failed. Review server logs for technical details."
             step.finished_at = datetime.now(UTC)
             raise
 
@@ -415,7 +431,9 @@ class DiscoveryLabOrchestrator:
 
 
 class NoveltyRadarOrchestrator(DiscoveryLabOrchestrator):
-    async def run(self, agent_run: AgentRun, *, prompt: str, strictness_level: str) -> dict[str, Any]:
+    async def run(
+        self, agent_run: AgentRun, *, prompt: str, strictness_level: str
+    ) -> dict[str, Any]:
         try:
             planner_output = await self._run_llm_step(
                 agent_run,
@@ -1000,7 +1018,14 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
                 prompt=prompt_template.template,
             )
             output = _loads_json_object(completion.content)
-        except Exception as exc:
+        except Exception:
+            logger.exception(
+                "vision_step_failed",
+                extra={
+                    "agent_run_id": str(agent_run.id),
+                    "image_id": image_payload.get("image_id"),
+                },
+            )
             step.status = StepStatus.FAILED
             step.error = "Vision analysis could not be completed. Review provider configuration."
             step.finished_at = datetime.now(UTC)
@@ -1022,6 +1047,13 @@ def _loads_json_object(content: str) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise LLMProviderError("LLM JSON response must be an object")
     return parsed
+
+
+def _payload_json_for_llm(payload: dict[str, Any], *, max_chars: int) -> str:
+    payload_json = json.dumps(payload, default=str)
+    if len(payload_json) > max_chars:
+        raise LLMProviderError(f"LLM payload exceeds configured limit of {max_chars} characters")
+    return payload_json
 
 
 def _normalize_discovery_output(
@@ -1085,9 +1117,7 @@ def _normalize_evidence_backed_claims(
                     allowed=CLAIM_CONFIDENCE_VALUES,
                     fallback="low",
                 ),
-                "relevance_to_hypothesis": str(
-                    claim.get("relevance_to_hypothesis") or ""
-                ).strip(),
+                "relevance_to_hypothesis": str(claim.get("relevance_to_hypothesis") or "").strip(),
             }
         )
     return [claim for claim in normalized if claim["claim"]]
@@ -1304,8 +1334,10 @@ def _apply_critic_reviews(
             if not isinstance(review, dict):
                 continue
             index = review.get("hypothesis_index")
-            if isinstance(index, int) and 0 <= index < len(hypotheses) and isinstance(
-                hypotheses[index], dict
+            if (
+                isinstance(index, int)
+                and 0 <= index < len(hypotheses)
+                and isinstance(hypotheses[index], dict)
             ):
                 hypotheses[index]["critic_review"] = _format_critic_review(review)
     synthesis["critic_summary"] = critic.get("overall_critique", "")
@@ -1400,9 +1432,7 @@ def _normalize_extracted_concepts(value: Any) -> dict[str, str]:
     concepts = value if isinstance(value, dict) else {}
     return {
         "population": str(concepts.get("population") or "").strip(),
-        "exposure_or_intervention": str(
-            concepts.get("exposure_or_intervention") or ""
-        ).strip(),
+        "exposure_or_intervention": str(concepts.get("exposure_or_intervention") or "").strip(),
         "outcome": str(concepts.get("outcome") or "").strip(),
         "disease_area": str(concepts.get("disease_area") or "").strip(),
         "data_modality": str(concepts.get("data_modality") or "").strip(),
@@ -1493,7 +1523,9 @@ def _normalize_underexplored_gaps(
             {
                 "gap": gap,
                 "why_it_matters": str(item.get("why_it_matters") or "").strip(),
-                "source_ids": _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items),
+                "source_ids": _validated_source_ids(
+                    item.get("source_ids"), evidence_items=evidence_items
+                ),
             }
         )
     return normalized
@@ -1729,10 +1761,7 @@ def _normalize_source_linked_items(
         source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
         if require_sources and not source_ids:
             continue
-        normalized_item = {
-            field: str(item.get(field) or "").strip()
-            for field in text_fields
-        }
+        normalized_item = {field: str(item.get(field) or "").strip() for field in text_fields}
         if not any(normalized_item.values()):
             continue
         normalized_item["source_ids"] = source_ids
@@ -1792,9 +1821,7 @@ def _apply_literature_critic(
         "evidence_strength_issues": _string_list(critic.get("evidence_strength_issues")),
         "missing_angles": _string_list(critic.get("missing_angles")),
         "overclaim_risks": _string_list(critic.get("overclaim_risks")),
-        "recommended_search_revisions": _string_list(
-            critic.get("recommended_search_revisions")
-        ),
+        "recommended_search_revisions": _string_list(critic.get("recommended_search_revisions")),
     }
     return synthesis
 
@@ -1825,9 +1852,7 @@ def _normalize_experiment_output(
     output["target_population"] = str(output.get("target_population") or "").strip()
     output["inclusion_criteria"] = _string_list(output.get("inclusion_criteria"))
     output["exclusion_criteria"] = _string_list(output.get("exclusion_criteria"))
-    output["exposure_or_intervention"] = str(
-        output.get("exposure_or_intervention") or ""
-    ).strip()
+    output["exposure_or_intervention"] = str(output.get("exposure_or_intervention") or "").strip()
     output["comparator_or_control"] = str(output.get("comparator_or_control") or "").strip()
     output["primary_outcome"] = str(output.get("primary_outcome") or "").strip()
     output["secondary_outcomes"] = _string_list(output.get("secondary_outcomes"))
@@ -1841,9 +1866,7 @@ def _normalize_experiment_output(
     output["sample_size_considerations"] = str(
         output.get("sample_size_considerations") or ""
     ).strip()
-    output["statistical_analysis_plan"] = str(
-        output.get("statistical_analysis_plan") or ""
-    ).strip()
+    output["statistical_analysis_plan"] = str(output.get("statistical_analysis_plan") or "").strip()
     output["feasibility_risks"] = _string_list(output.get("feasibility_risks"))
     output["ethical_privacy_notes"] = _string_list(output.get("ethical_privacy_notes"))
     output["expected_contribution"] = str(output.get("expected_contribution") or "").strip()
@@ -2021,7 +2044,9 @@ def _normalize_report_output(
     output["executive_summary"] = str(output.get("executive_summary") or "").strip()
     output["background"] = str(output.get("background") or "").strip()
     output["research_gap"] = str(output.get("research_gap") or "").strip()
-    output["objective"] = str(output.get("objective") or planner_output.get("report_goal") or "").strip()
+    output["objective"] = str(
+        output.get("objective") or planner_output.get("report_goal") or ""
+    ).strip()
     output["hypothesis_or_research_question"] = str(
         output.get("hypothesis_or_research_question") or source_content[:500]
     ).strip()
@@ -2222,10 +2247,7 @@ def _evidence_output(
         "source_counts": {
             "total_returned": len(all_sources),
             "total_passed_to_gpt": len(sources),
-            **{
-                result.source_type: len(result.items)
-                for result in results
-            },
+            **{result.source_type: len(result.items) for result in results},
         },
         "tools": [_tool_summary(result) for result in results],
     }
@@ -2269,7 +2291,9 @@ def _evidence_items_from_output(output: dict[str, Any]) -> list[ExternalEvidence
     return items
 
 
-def _sanitize_unapproved_source_claims(value: Any, *, evidence_items: list[ExternalEvidenceItem]) -> Any:
+def _sanitize_unapproved_source_claims(
+    value: Any, *, evidence_items: list[ExternalEvidenceItem]
+) -> Any:
     allowed_claims = _allowed_source_claims(evidence_items)
     return _remove_citation_like_claims(value, allowed_claims=allowed_claims)
 
@@ -2286,9 +2310,7 @@ def _validated_source_ids(value: Any, *, evidence_items: list[ExternalEvidenceIt
     if not isinstance(value, list):
         return []
     return [
-        source_id
-        for source_id in (str(item) for item in value)
-        if source_id in allowed_source_ids
+        source_id for source_id in (str(item) for item in value) if source_id in allowed_source_ids
     ]
 
 
@@ -2337,17 +2359,16 @@ def _remove_citation_like_claims(value: Any, *, allowed_claims: set[str]) -> Any
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [
-            _remove_citation_like_claims(item, allowed_claims=allowed_claims)
-            for item in value
-        ]
+        return [_remove_citation_like_claims(item, allowed_claims=allowed_claims) for item in value]
     if isinstance(value, str):
         cleaned = value
         for pattern in CITATION_LIKE_PATTERNS:
             cleaned = pattern.sub(
-                lambda match: match.group(0)
-                if _normalize_claim(match.group(0)) in allowed_claims
-                else CITATION_REPLACEMENT,
+                lambda match: (
+                    match.group(0)
+                    if _normalize_claim(match.group(0)) in allowed_claims
+                    else CITATION_REPLACEMENT
+                ),
                 cleaned,
             )
         return cleaned
@@ -2367,7 +2388,9 @@ def _evidence_limitation_for_status(evidence_status: str) -> str:
     if evidence_status == "partial_external_evidence":
         return "Evidence is partial because at least one external evidence tool failed."
     if evidence_status == "no_external_evidence_found":
-        return "No useful external evidence sources were returned; hypotheses are research ideas only."
+        return (
+            "No useful external evidence sources were returned; hypotheses are research ideas only."
+        )
     return "Evidence is stubbed/example evidence. No real literature search was performed."
 
 
@@ -2442,7 +2465,9 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
             *_render_sources(output.get("sources_used", [])),
             "",
             "### Tool Warnings",
-            *_render_tool_warnings(output.get("tool_warnings", []), evidence_status=evidence_status),
+            *_render_tool_warnings(
+                output.get("tool_warnings", []), evidence_status=evidence_status
+            ),
             "",
             "### Overall Limitations",
             *[f"- {item}" for item in output.get("overall_limitations", [])],
@@ -2936,9 +2961,7 @@ def _render_safety_review(review: Any) -> list[str]:
         lines.append(f"- Unsafe claims flagged: {', '.join(map(str, unsafe_claims))}")
     uncertainty_labels = review.get("required_uncertainty_labels", [])
     if isinstance(uncertainty_labels, list) and uncertainty_labels:
-        lines.append(
-            f"- Required uncertainty labels: {', '.join(map(str, uncertainty_labels))}"
-        )
+        lines.append(f"- Required uncertainty labels: {', '.join(map(str, uncertainty_labels))}")
     if "approved_for_research_discussion" in review:
         lines.append(
             "- Approved for research discussion: "

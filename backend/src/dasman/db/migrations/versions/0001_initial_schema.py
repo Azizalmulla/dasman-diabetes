@@ -22,7 +22,12 @@ def upgrade() -> None:
         "organizations",
         sa.Column("name", sa.String(length=255), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_organizations")),
         sa.UniqueConstraint("name", name=op.f("uq_organizations_name")),
     )
@@ -32,7 +37,12 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=128), nullable=False),
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_permissions")),
         sa.UniqueConstraint("name", name=op.f("uq_permissions_name")),
     )
@@ -42,7 +52,12 @@ def upgrade() -> None:
         sa.Column("name", sa.String(length=64), nullable=False),
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_roles")),
         sa.UniqueConstraint("name", name=op.f("uq_roles_name")),
     )
@@ -54,7 +69,12 @@ def upgrade() -> None:
         sa.Column("template", sa.Text(), nullable=False),
         sa.Column("metadata_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_prompt_versions")),
     )
     op.create_index(
@@ -77,7 +97,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organizations.id"],
@@ -97,7 +122,12 @@ def upgrade() -> None:
         sa.Column("subject", sa.String(length=255), nullable=False),
         sa.Column("metadata_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["user_id"],
             ["users.id"],
@@ -134,7 +164,12 @@ def upgrade() -> None:
         sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("role_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["role_id"],
             ["roles.id"],
@@ -160,7 +195,12 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["user_id"],
             ["users.id"],
@@ -181,7 +221,12 @@ def upgrade() -> None:
         sa.Column("scopes_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organizations.id"],
@@ -197,7 +242,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_api_keys")),
         sa.UniqueConstraint("key_hash", name=op.f("uq_api_keys_key_hash")),
     )
-    op.create_index("ix_api_keys_org_user", "api_keys", ["organization_id", "user_id"], unique=False)
+    op.create_index(
+        "ix_api_keys_org_user", "api_keys", ["organization_id", "user_id"], unique=False
+    )
 
     op.create_table(
         "workspaces",
@@ -224,7 +271,12 @@ def upgrade() -> None:
         ),
         sa.Column("settings_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organizations.id"],
@@ -239,9 +291,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_workspaces")),
     )
-    op.create_index("ix_workspaces_org_status", "workspaces", ["organization_id", "status"], unique=False)
-    op.create_index("ix_workspaces_owner_status", "workspaces", ["owner_id", "status"], unique=False)
-    op.create_index(op.f("ix_workspaces_organization_id"), "workspaces", ["organization_id"], unique=False)
+    op.create_index(
+        "ix_workspaces_org_status", "workspaces", ["organization_id", "status"], unique=False
+    )
+    op.create_index(
+        "ix_workspaces_owner_status", "workspaces", ["owner_id", "status"], unique=False
+    )
+    op.create_index(
+        op.f("ix_workspaces_organization_id"), "workspaces", ["organization_id"], unique=False
+    )
     op.create_index(op.f("ix_workspaces_owner_id"), "workspaces", ["owner_id"], unique=False)
 
     op.create_table(
@@ -255,7 +313,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["user_id"],
             ["users.id"],
@@ -271,9 +334,21 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_workspace_members")),
         sa.UniqueConstraint("workspace_id", "user_id", name="uq_workspace_members_pair"),
     )
-    op.create_index("ix_workspace_members_workspace_role", "workspace_members", ["workspace_id", "role"], unique=False)
-    op.create_index(op.f("ix_workspace_members_user_id"), "workspace_members", ["user_id"], unique=False)
-    op.create_index(op.f("ix_workspace_members_workspace_id"), "workspace_members", ["workspace_id"], unique=False)
+    op.create_index(
+        "ix_workspace_members_workspace_role",
+        "workspace_members",
+        ["workspace_id", "role"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_workspace_members_user_id"), "workspace_members", ["user_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_workspace_members_workspace_id"),
+        "workspace_members",
+        ["workspace_id"],
+        unique=False,
+    )
 
     op.create_table(
         "agent_runs",
@@ -311,7 +386,9 @@ def upgrade() -> None:
         sa.Column("model_used", sa.String(length=128), nullable=True),
         sa.Column("input_tokens", sa.Integer(), server_default="0", nullable=False),
         sa.Column("output_tokens", sa.Integer(), server_default="0", nullable=False),
-        sa.Column("estimated_cost", sa.Numeric(precision=12, scale=6), server_default="0", nullable=False),
+        sa.Column(
+            "estimated_cost", sa.Numeric(precision=12, scale=6), server_default="0", nullable=False
+        ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
@@ -330,10 +407,16 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_runs")),
     )
-    op.create_index("ix_agent_runs_started_by_status", "agent_runs", ["started_by", "status"], unique=False)
-    op.create_index("ix_agent_runs_workspace_status", "agent_runs", ["workspace_id", "status"], unique=False)
+    op.create_index(
+        "ix_agent_runs_started_by_status", "agent_runs", ["started_by", "status"], unique=False
+    )
+    op.create_index(
+        "ix_agent_runs_workspace_status", "agent_runs", ["workspace_id", "status"], unique=False
+    )
     op.create_index(op.f("ix_agent_runs_started_by"), "agent_runs", ["started_by"], unique=False)
-    op.create_index(op.f("ix_agent_runs_workspace_id"), "agent_runs", ["workspace_id"], unique=False)
+    op.create_index(
+        op.f("ix_agent_runs_workspace_id"), "agent_runs", ["workspace_id"], unique=False
+    )
 
     op.create_table(
         "agent_steps",
@@ -362,8 +445,12 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_steps")),
     )
-    op.create_index("ix_agent_steps_run_ordinal", "agent_steps", ["agent_run_id", "ordinal"], unique=False)
-    op.create_index(op.f("ix_agent_steps_agent_run_id"), "agent_steps", ["agent_run_id"], unique=False)
+    op.create_index(
+        "ix_agent_steps_run_ordinal", "agent_steps", ["agent_run_id", "ordinal"], unique=False
+    )
+    op.create_index(
+        op.f("ix_agent_steps_agent_run_id"), "agent_steps", ["agent_run_id"], unique=False
+    )
 
     op.create_table(
         "tool_calls",
@@ -376,7 +463,12 @@ def upgrade() -> None:
         sa.Column("estimated_cost", sa.Numeric(precision=12, scale=6), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["agent_step_id"],
             ["agent_steps.id"],
@@ -385,18 +477,31 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_tool_calls")),
     )
-    op.create_index("ix_tool_calls_step_tool", "tool_calls", ["agent_step_id", "tool_name"], unique=False)
-    op.create_index(op.f("ix_tool_calls_agent_step_id"), "tool_calls", ["agent_step_id"], unique=False)
+    op.create_index(
+        "ix_tool_calls_step_tool", "tool_calls", ["agent_step_id", "tool_name"], unique=False
+    )
+    op.create_index(
+        op.f("ix_tool_calls_agent_step_id"), "tool_calls", ["agent_step_id"], unique=False
+    )
 
     op.create_table(
         "messages",
         sa.Column("workspace_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("author_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("role", sa.Enum("user", "assistant", "system", "tool", native_enum=False), nullable=False),
+        sa.Column(
+            "role",
+            sa.Enum("user", "assistant", "system", "tool", native_enum=False),
+            nullable=False,
+        ),
         sa.Column("content_md", sa.Text(), nullable=False),
         sa.Column("agent_run_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["agent_run_id"],
             ["agent_runs.id"],
@@ -417,7 +522,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_messages")),
     )
-    op.create_index("ix_messages_workspace_created", "messages", ["workspace_id", "created_at"], unique=False)
+    op.create_index(
+        "ix_messages_workspace_created", "messages", ["workspace_id", "created_at"], unique=False
+    )
     op.create_index(op.f("ix_messages_agent_run_id"), "messages", ["agent_run_id"], unique=False)
     op.create_index(op.f("ix_messages_author_id"), "messages", ["author_id"], unique=False)
     op.create_index(op.f("ix_messages_workspace_id"), "messages", ["workspace_id"], unique=False)
@@ -428,7 +535,9 @@ def upgrade() -> None:
         sa.Column("uploaded_by", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column(
             "kind",
-            sa.Enum("research_file", "dataset", "image", "report_asset", "other", native_enum=False),
+            sa.Enum(
+                "research_file", "dataset", "image", "report_asset", "other", native_enum=False
+            ),
             nullable=False,
         ),
         sa.Column("storage_uri", sa.Text(), nullable=False),
@@ -436,7 +545,12 @@ def upgrade() -> None:
         sa.Column("size_bytes", sa.BigInteger(), nullable=False),
         sa.Column("sha256", sa.String(length=64), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["uploaded_by"],
             ["users.id"],
@@ -467,7 +581,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["file_id"],
             ["files.id"],
@@ -484,7 +603,12 @@ def upgrade() -> None:
         sa.Column("modality", sa.String(length=128), nullable=True),
         sa.Column("metadata_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["file_id"],
             ["files.id"],
@@ -511,7 +635,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["agent_run_id"],
             ["agent_runs.id"],
@@ -526,9 +655,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_hypotheses")),
     )
-    op.create_index("ix_hypotheses_workspace_status", "hypotheses", ["workspace_id", "status"], unique=False)
-    op.create_index(op.f("ix_hypotheses_agent_run_id"), "hypotheses", ["agent_run_id"], unique=False)
-    op.create_index(op.f("ix_hypotheses_workspace_id"), "hypotheses", ["workspace_id"], unique=False)
+    op.create_index(
+        "ix_hypotheses_workspace_status", "hypotheses", ["workspace_id", "status"], unique=False
+    )
+    op.create_index(
+        op.f("ix_hypotheses_agent_run_id"), "hypotheses", ["agent_run_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_hypotheses_workspace_id"), "hypotheses", ["workspace_id"], unique=False
+    )
 
     op.create_table(
         "literature_results",
@@ -537,9 +672,19 @@ def upgrade() -> None:
         sa.Column("source", sa.String(length=128), nullable=False),
         sa.Column("query", sa.Text(), nullable=False),
         sa.Column("items_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-        sa.Column("retrieved_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "retrieved_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["agent_run_id"],
             ["agent_runs.id"],
@@ -554,9 +699,24 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_literature_results")),
     )
-    op.create_index("ix_literature_results_workspace_source", "literature_results", ["workspace_id", "source"], unique=False)
-    op.create_index(op.f("ix_literature_results_agent_run_id"), "literature_results", ["agent_run_id"], unique=False)
-    op.create_index(op.f("ix_literature_results_workspace_id"), "literature_results", ["workspace_id"], unique=False)
+    op.create_index(
+        "ix_literature_results_workspace_source",
+        "literature_results",
+        ["workspace_id", "source"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_literature_results_agent_run_id"),
+        "literature_results",
+        ["agent_run_id"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_literature_results_workspace_id"),
+        "literature_results",
+        ["workspace_id"],
+        unique=False,
+    )
 
     op.create_table(
         "reports",
@@ -583,7 +743,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["workspace_id"],
             ["workspaces.id"],
@@ -606,7 +771,12 @@ def upgrade() -> None:
         sa.Column("ip", sa.String(length=64), nullable=True),
         sa.Column("user_agent", sa.String(length=512), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["actor_user_id"],
             ["users.id"],
@@ -615,9 +785,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_audit_logs")),
     )
-    op.create_index("ix_audit_logs_action_created", "audit_logs", ["action", "created_at"], unique=False)
-    op.create_index("ix_audit_logs_actor", "audit_logs", ["actor_user_id", "actor_kind"], unique=False)
-    op.create_index("ix_audit_logs_entity", "audit_logs", ["entity_type", "entity_id"], unique=False)
+    op.create_index(
+        "ix_audit_logs_action_created", "audit_logs", ["action", "created_at"], unique=False
+    )
+    op.create_index(
+        "ix_audit_logs_actor", "audit_logs", ["actor_user_id", "actor_kind"], unique=False
+    )
+    op.create_index(
+        "ix_audit_logs_entity", "audit_logs", ["entity_type", "entity_id"], unique=False
+    )
 
 
 def downgrade() -> None:

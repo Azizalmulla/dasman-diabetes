@@ -6,23 +6,26 @@ Diabetes AI Scientist Workstation is a research-first AI scientist workstation f
 
 Clinical support and imaging are important modules, but they do not define the product identity. The product should feel like an ambitious research partner, not a hospital diagnosis system, basic chatbot, imaging-only app, or internal document RAG tool.
 
-## Phase 1 Foundation
+## Current Foundation
 
-Phase 1 is the minimum production foundation:
+The current foundation includes:
 
 - Next.js dashboard.
 - FastAPI backend.
 - Postgres database.
 - ARQ worker backed by Redis.
-- Local object storage in development, S3-compatible storage later.
+- Local file storage for local workstation and private server deployment.
 - Organization/workspace data model.
 - Agent-run, agent-step, and tool-call trace model.
 - Prompt versioning.
 - Audit logs.
-- RBAC-ready identity model.
+- Auth, refresh-token rotation, RBAC, and workspace access controls.
 - OpenAI provider abstraction.
+- OpenAI vision provider abstraction.
+- Dataset and image upload foundations.
+- Request ID logging and safe public error handling.
 
-The first implementation pass contains only the repo skeleton and Phase 1 schema migration. Feature implementation begins after review.
+New modules should only be added through explicit approved phases.
 
 ## Research Workflow Shape
 
@@ -41,21 +44,29 @@ flowchart TD
   Result --> DB[(Postgres Trace)]
 ```
 
-## Discovery Lab Phase 1 Flow
+## Implemented Workflows
 
-Discovery Lab is the flagship workflow.
+Discovery Lab is the flagship workflow. Additional current modules are Literature Intelligence,
+Novelty Radar, Experiment Designer, Report Builder, Dataset Explorer, Dataset Analysis Jobs, and
+Imaging Assistant.
 
-1. User enters a diabetes research goal.
-2. Router classifies the workflow.
-3. Planner creates an investigation plan.
-4. Research/Hypothesis agents generate candidate research directions.
-5. Stubbed tools return deterministic structured example evidence.
-6. GPT-5.5 synthesizes ideas and scores novelty, impact, feasibility, and evidence strength.
-7. Critic Agent identifies weak assumptions, confounders, missing evidence, feasibility gaps, ethics, and failure modes.
-8. Safety Agent applies research-use / clinician-review framing without flattening creative research output.
-9. The final structured output and full trace are persisted.
+Common workflow shape:
 
-All Phase 1 external evidence from PubMed, Semantic Scholar, ClinicalTrials.gov, Open Targets, Monarch, or guidelines adapters must be labeled `stubbed/example evidence` until real adapters are connected.
+1. User starts a workflow inside a workspace.
+2. Backend validates auth, workspace permissions, input length, and required options.
+3. Planner/router steps prepare the workflow-specific task.
+4. Evidence adapters or dataset/image tools run when that workflow requires them.
+5. GPT-5.5 performs synthesis, design, critique, or explanation.
+6. Backend normalizes structured output, validates source IDs, and scrubs unsupported citations.
+7. Critic and safety steps apply research-use guardrails.
+8. Final output is saved as an agent run and assistant message.
+
+Evidence tools currently include PubMed, Semantic Scholar, and ClinicalTrials.gov when real evidence
+tools are enabled. Source-linked claims must use backend-owned source IDs. GPT-generated citations,
+PMIDs, DOIs, NCT IDs, URLs, and paper metadata are not trusted as sources.
+
+Dataset workflows follow the rule: Python computes, GPT explains. Raw dataset rows are not sent to
+GPT. Imaging workflows are research/clinical-support only and are not diagnostic.
 
 ## OpenClaw Positioning
 
@@ -79,7 +90,7 @@ RAG is not the product center. Retrieval is only an evidence layer for:
 - Study documents.
 - Source grounding.
 
-Internal Dasman document ingestion and internal protocol RAG are out of scope for Phase 1.
+Internal Dasman document ingestion and internal protocol RAG remain out of scope.
 
 ## Schema Principles
 
@@ -87,5 +98,19 @@ Internal Dasman document ingestion and internal protocol RAG are out of scope fo
 - Workspaces are first-class and include status and visibility.
 - Agent runs track input/output tokens, estimated cost, model profile, and model used.
 - Tool calls record whether a tool output is stubbed.
-- Literature source provenance is stored in structured JSON in Phase 1 and can be normalized later.
+- Literature/source provenance is attached through backend-normalized source records.
 - Audit logs are append-only and tied to actors/entities.
+
+## Runtime And Deployment Principles
+
+- App startup validates required database, Redis, storage, CORS, upload, JWT, and payload-limit
+  settings.
+- OpenAI credentials are required only when AI or imaging workflows are used.
+- Public API and SSE errors must be safe and generic; server logs carry technical details.
+- Request logs include a request ID, method, path, status, and duration.
+- Deployment is local-first with cloud AI models. Docker Compose/local storage are first-class for
+  workstation and private LAN use.
+- Cloud deployment, including Google Cloud, is an optional later profile rather than a required
+  production target.
+- The local Dockerfiles are development-oriented. Production images/targets are pending and should
+  run without hot reload or dev servers.

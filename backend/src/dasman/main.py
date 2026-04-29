@@ -8,14 +8,19 @@ from dasman.api.routers.images import router as images_router
 from dasman.api.routers.messages import router as messages_router
 from dasman.api.routers.workspaces import router as workspaces_router
 from dasman.config import Settings, get_settings
+from dasman.core.logging import configure_logging, request_id_logging_middleware
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     resolved_settings.validate_runtime_security()
+    configure_logging(resolved_settings)
     app = FastAPI(title=resolved_settings.project_name)
-    cors_origins = [origin.strip() for origin in resolved_settings.cors_origins.split(",") if origin.strip()]
+    cors_origins = [
+        origin.strip() for origin in resolved_settings.cors_origins.split(",") if origin.strip()
+    ]
 
+    app.middleware("http")(request_id_logging_middleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,

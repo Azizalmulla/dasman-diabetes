@@ -114,7 +114,11 @@ def _validate_variables(
     profile_columns = _profile_columns(profile)
     allowed_columns = profile_columns or columns
     cleaned = [str(variable).strip() for variable in variables if str(variable).strip()]
-    invalid = [variable for variable in cleaned if variable not in allowed_columns or variable not in columns]
+    invalid = [
+        variable
+        for variable in cleaned
+        if variable not in allowed_columns or variable not in columns
+    ]
     if invalid:
         raise DatasetAnalysisError(f"Unknown dataset variables: {', '.join(invalid)}")
     if len(cleaned) > MAX_ANALYSIS_COLUMNS:
@@ -148,7 +152,11 @@ def _validate_sync_limits(profile: dict[str, Any] | None) -> None:
             f"Dataset has {row_count} rows; synchronous Phase 3B analysis supports up to "
             f"{MAX_ANALYSIS_ROWS} rows. Use a smaller extract or wait for queued jobs in a later phase."
         )
-    if row_count is not None and column_count is not None and row_count * column_count > MAX_ANALYSIS_CELLS:
+    if (
+        row_count is not None
+        and column_count is not None
+        and row_count * column_count > MAX_ANALYSIS_CELLS
+    ):
         raise DatasetAnalysisError(
             "Dataset is too large for synchronous Phase 3B analysis. "
             f"Limit is {MAX_ANALYSIS_CELLS} cells for exploratory jobs."
@@ -175,7 +183,9 @@ def _resolve_analysis_type(
     lower_question = question.lower()
     if any(term in lower_question for term in ("correlat", "association", "relationship")):
         return "correlation"
-    if any(term in lower_question for term in ("compare", "across", "between", "by group", "grade")):
+    if any(
+        term in lower_question for term in ("compare", "across", "between", "by group", "grade")
+    ):
         return "group_comparison"
     if any(term in lower_question for term in ("missing", "missingness", "null")):
         return "missingness"
@@ -250,7 +260,9 @@ def _correlation(dataframe: pd.DataFrame, variables: list[str]) -> dict[str, Any
                     "variable_y": right,
                     "method": "pearson",
                     "n": int(len(pair)),
-                    "correlation": _round_float(pair[left].corr(pair[right])) if len(pair) >= 2 else None,
+                    "correlation": _round_float(pair[left].corr(pair[right]))
+                    if len(pair) >= 2
+                    else None,
                 }
             )
     return {"correlations": correlations}
@@ -258,11 +270,15 @@ def _correlation(dataframe: pd.DataFrame, variables: list[str]) -> dict[str, Any
 
 def _group_comparison(dataframe: pd.DataFrame, variables: list[str]) -> dict[str, Any]:
     if len(variables) < 2:
-        raise DatasetAnalysisError("Group comparison requires one group variable and at least one numeric variable")
+        raise DatasetAnalysisError(
+            "Group comparison requires one group variable and at least one numeric variable"
+        )
     group_variable = variables[0]
     numeric_variables = _numeric_columns(dataframe, variables[1:])
     if not numeric_variables:
-        raise DatasetAnalysisError("Group comparison requires at least one numeric comparison variable")
+        raise DatasetAnalysisError(
+            "Group comparison requires at least one numeric comparison variable"
+        )
 
     group_counts = dataframe[group_variable].dropna().astype(str).value_counts().head(MAX_GROUPS)
     summaries = []
@@ -297,11 +313,17 @@ def _group_comparison(dataframe: pd.DataFrame, variables: list[str]) -> dict[str
 
 
 def _missingness(dataframe: pd.DataFrame, variables: list[str]) -> dict[str, Any]:
-    target_variables = variables or [str(column) for column in dataframe.columns[:MAX_ANALYSIS_COLUMNS]]
-    if len(target_variables) >= 2 and target_variables[0] not in _numeric_columns(dataframe, [target_variables[0]]):
+    target_variables = variables or [
+        str(column) for column in dataframe.columns[:MAX_ANALYSIS_COLUMNS]
+    ]
+    if len(target_variables) >= 2 and target_variables[0] not in _numeric_columns(
+        dataframe, [target_variables[0]]
+    ):
         group_variable = target_variables[0]
         by_group = []
-        group_counts = dataframe[group_variable].dropna().astype(str).value_counts().head(MAX_GROUPS)
+        group_counts = (
+            dataframe[group_variable].dropna().astype(str).value_counts().head(MAX_GROUPS)
+        )
         for group_value in group_counts.index:
             group_frame = dataframe[dataframe[group_variable].astype(str) == str(group_value)]
             by_group.append(
@@ -316,7 +338,9 @@ def _missingness(dataframe: pd.DataFrame, variables: list[str]) -> dict[str, Any
     return {"missingness": _missingness_for_variables(dataframe, target_variables)}
 
 
-def _missingness_for_variables(dataframe: pd.DataFrame, variables: list[str]) -> list[dict[str, Any]]:
+def _missingness_for_variables(
+    dataframe: pd.DataFrame, variables: list[str]
+) -> list[dict[str, Any]]:
     row_count = len(dataframe)
     return [
         {
@@ -388,8 +412,7 @@ def _histogram_chart(dataframe: pd.DataFrame, variable: str) -> dict[str, Any]:
         "title": f"Distribution of {variable}",
         "x": variable,
         "bins": [
-            {"label": str(interval), "count": int(count)}
-            for interval, count in counts.items()
+            {"label": str(interval), "count": int(count)} for interval, count in counts.items()
         ],
         "summary": f"Histogram-ready distribution for {variable}.",
     }

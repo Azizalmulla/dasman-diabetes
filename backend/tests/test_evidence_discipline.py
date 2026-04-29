@@ -366,12 +366,19 @@ def test_phase_2c_hypothesis_fields_and_research_program_are_preserved() -> None
 
     hypothesis = normalized["generated_hypotheses"][0]
     assert hypothesis["short_title"] == "Retina-CGM variability"
-    assert hypothesis["what_makes_it_interesting"] == "Connects retina-derived signals to glucose dynamics."
+    assert (
+        hypothesis["what_makes_it_interesting"]
+        == "Connects retina-derived signals to glucose dynamics."
+    )
     assert hypothesis["novelty_angle"] == "Cross-domain retina and CGM signal integration."
     assert hypothesis["evidence_relationship"] == "evidence_supported"
     assert hypothesis["supporting_source_ids"] == ["semantic_scholar:paper-2"]
-    assert hypothesis["novelty_reason"] == "Novel without relying on [removed unverified source claim]"
-    assert normalized["research_program"]["strongest_research_direction"] == "Retina-CGM variability"
+    assert (
+        hypothesis["novelty_reason"] == "Novel without relying on [removed unverified source claim]"
+    )
+    assert (
+        normalized["research_program"]["strongest_research_direction"] == "Retina-CGM variability"
+    )
     assert normalized["research_program"]["next_3_steps"] == [
         "Define features",
         "Audit data availability",
@@ -436,7 +443,10 @@ def test_novelty_output_validates_source_ids_and_scrubs_fake_citations() -> None
                 "matching_trial_source_ids": ["clinical_trials:NCT12345678", "pubmed:12345"],
                 "explanation": "Trial overlap found.",
             },
-            "final_recommendation": {"recommendation": "refine_before_pursuing", "reason": "Refine."},
+            "final_recommendation": {
+                "recommendation": "refine_before_pursuing",
+                "reason": "Refine.",
+            },
         },
         idea="diabetes novelty idea",
         planner_output={},
@@ -473,7 +483,11 @@ def test_novelty_no_evidence_found_returns_uncertainty_not_fake_novelty() -> Non
                     "similarity_type": "method",
                 }
             ],
-            "gcc_kuwait_gap": {"status": "present", "explanation": "No GCC work.", "source_ids": []},
+            "gcc_kuwait_gap": {
+                "status": "present",
+                "explanation": "No GCC work.",
+                "source_ids": [],
+            },
             "clinical_trials_overlap": {
                 "status": "strong_overlap",
                 "matching_trial_source_ids": ["clinical_trials:NCT99999999"],
@@ -834,8 +848,13 @@ async def test_real_tools_enabled_all_failures_do_not_fallback_to_stub() -> None
             planner_output={},
         )
 
-    assert any(isinstance(item, AgentStep) and item.agent_name == "external_evidence" for item in db.added)
-    assert not any(isinstance(item, ToolCall) and item.tool_name == "stub_research_evidence" for item in db.added)
+    assert any(
+        isinstance(item, AgentStep) and item.agent_name == "external_evidence" for item in db.added
+    )
+    assert not any(
+        isinstance(item, ToolCall) and item.tool_name == "stub_research_evidence"
+        for item in db.added
+    )
 
 
 @pytest.mark.asyncio
@@ -863,5 +882,10 @@ async def test_no_external_evidence_found_completes_without_fake_sources() -> No
 
     assert output["evidence_status"] == "no_external_evidence_found"
     assert output["sources"] == []
-    assert any(isinstance(item, AgentStep) and item.agent_name == "external_evidence" for item in db.added)
-    assert not any(isinstance(item, ToolCall) and item.tool_name == "stub_research_evidence" for item in db.added)
+    assert any(
+        isinstance(item, AgentStep) and item.agent_name == "external_evidence" for item in db.added
+    )
+    assert not any(
+        isinstance(item, ToolCall) and item.tool_name == "stub_research_evidence"
+        for item in db.added
+    )

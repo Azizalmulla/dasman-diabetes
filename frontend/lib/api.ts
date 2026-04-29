@@ -516,6 +516,41 @@ export type WorkspaceOverview = {
 };
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+const DEFAULT_ERROR_MESSAGE = "Request failed. Please try again.";
+
+function safeErrorMessage(payload: unknown, fallback = DEFAULT_ERROR_MESSAGE) {
+  if (!payload || typeof payload !== "object") {
+    return fallback;
+  }
+  const detail = (payload as { detail?: unknown }).detail;
+  if (typeof detail === "string") {
+    return detail.length <= 240 ? detail : fallback;
+  }
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (!item || typeof item !== "object") {
+          return null;
+        }
+        const message = (item as { msg?: unknown }).msg;
+        return typeof message === "string" ? message : null;
+      })
+      .filter(Boolean)
+      .slice(0, 3);
+    return messages.length ? messages.join("; ") : "Please check the submitted fields.";
+  }
+  return fallback;
+}
+
+function safeStreamData(eventName: string, data: Record<string, unknown>) {
+  if (eventName !== "run.failed") {
+    return data;
+  }
+  return {
+    ...data,
+    error: "Run failed. Please review server logs or try again.",
+  };
+}
 
 export async function apiRequest<T>(
   path: string,
@@ -534,7 +569,7 @@ export async function apiRequest<T>(
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(data.detail ?? "Request failed");
+    throw new Error(safeErrorMessage(data));
   }
 
   return data as T;
@@ -592,7 +627,9 @@ export async function streamAgentRun(
         continue;
       }
 
-      onEvent(eventLine.replace("event: ", ""), JSON.parse(dataLine.replace("data: ", "")));
+      const eventName = eventLine.replace("event: ", "");
+      const parsedData = JSON.parse(dataLine.replace("data: ", "")) as Record<string, unknown>;
+      onEvent(eventName, safeStreamData(eventName, parsedData));
     }
   }
 }

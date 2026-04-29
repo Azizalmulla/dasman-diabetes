@@ -18,12 +18,16 @@ class OpenAIProvider:
         response_format: str | None = None,
         temperature: float = 0.2,
     ) -> LLMCompletion:
-        if not self.settings.openai_api_key:
-            raise LLMConfigurationError("OPENAI_API_KEY is required for LLM calls")
+        try:
+            self.settings.validate_llm_runtime()
+        except RuntimeError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
 
         payload: dict = {
             "model": model,
-            "messages": [{"role": message.role, "content": message.content} for message in messages],
+            "messages": [
+                {"role": message.role, "content": message.content} for message in messages
+            ],
             "temperature": temperature,
         }
         if response_format == "json":

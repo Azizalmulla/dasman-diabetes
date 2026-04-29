@@ -25,14 +25,21 @@ def upgrade() -> None:
         sa.Column("created_by", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("question", sa.Text(), nullable=False),
         sa.Column("analysis_type", sa.String(length=64), nullable=False),
-        sa.Column("selected_variables_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column(
+            "selected_variables_json", postgresql.JSONB(astext_type=sa.Text()), nullable=False
+        ),
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("result_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("chart_files_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -65,8 +72,12 @@ def upgrade() -> None:
         ["workspace_id", "created_at"],
         unique=False,
     )
-    op.create_index(op.f("ix_analysis_jobs_created_by"), "analysis_jobs", ["created_by"], unique=False)
-    op.create_index(op.f("ix_analysis_jobs_dataset_id"), "analysis_jobs", ["dataset_id"], unique=False)
+    op.create_index(
+        op.f("ix_analysis_jobs_created_by"), "analysis_jobs", ["created_by"], unique=False
+    )
+    op.create_index(
+        op.f("ix_analysis_jobs_dataset_id"), "analysis_jobs", ["dataset_id"], unique=False
+    )
     op.create_index(
         op.f("ix_analysis_jobs_workspace_id"), "analysis_jobs", ["workspace_id"], unique=False
     )

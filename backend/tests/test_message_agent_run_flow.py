@@ -496,7 +496,9 @@ async def test_viewer_can_read_but_cannot_post_messages(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -543,7 +545,9 @@ async def test_authorized_user_can_create_and_read_messages(client: AsyncClient)
 
 
 @pytest.mark.asyncio
-async def test_private_workspace_messages_are_not_visible_to_other_user(client: AsyncClient) -> None:
+async def test_private_workspace_messages_are_not_visible_to_other_user(
+    client: AsyncClient,
+) -> None:
     await register_user(client, email="admin@example.com")
     owner = await register_user(client, email="owner@example.com")
     other = await register_user(client, email="other@example.com")
@@ -589,7 +593,10 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
     ]
     assert agent_run["steps"][2]["tool_calls"][0]["is_stubbed"] is True
     assert agent_run["steps"][2]["tool_calls"][0]["output_json"]["source"] == "stub"
-    assert agent_run["steps"][2]["tool_calls"][0]["output_json"]["evidence_status"] == "stubbed_example_evidence"
+    assert (
+        agent_run["steps"][2]["tool_calls"][0]["output_json"]["evidence_status"]
+        == "stubbed_example_evidence"
+    )
     assert "Not real PubMed" in agent_run["steps"][2]["tool_calls"][0]["output_json"]["warning"]
     assert agent_run["steps"][0]["prompt_name"] == "router"
     assert agent_run["steps"][0]["prompt_version"] == "v1"
@@ -611,7 +618,9 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
 
         tool_call = (
             await session.execute(
-                select(ToolCall).join(AgentStep).where(AgentStep.agent_run_id == UUID(agent_run["id"]))
+                select(ToolCall)
+                .join(AgentStep)
+                .where(AgentStep.agent_run_id == UUID(agent_run["id"]))
             )
         ).scalar_one()
         assert tool_call.is_stubbed is True
@@ -625,7 +634,10 @@ async def test_agent_run_creates_ordered_steps_stub_tool_and_final_message(
             )
         ).scalar_one()
         assert "Discovery Lab Result" in final_message.content_md
-        assert "Evidence is stubbed/example evidence. No real literature search was performed." in final_message.content_md
+        assert (
+            "Evidence is stubbed/example evidence. No real literature search was performed."
+            in final_message.content_md
+        )
         assert "PMID: 123456" not in final_message.content_md
 
         linked_messages = (
@@ -753,7 +765,9 @@ async def test_viewer_cannot_run_novelty_radar(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -831,7 +845,9 @@ async def test_literature_intelligence_requires_access_and_emits_audit_events(
     assert final_output["research_gaps"] == []
     assert final_output["sources_used"] == []
     assert final_output["clinical_trials_landscape"]["trial_source_ids"] == []
-    assert final_output["clinical_trials_landscape"]["summary"] == "None found in the current search."
+    assert (
+        final_output["clinical_trials_landscape"]["summary"] == "None found in the current search."
+    )
     assert final_output["gcc_kuwait_relevance"]["status"] == "unclear"
 
     async with sessionmaker_fixture() as session:
@@ -869,7 +885,9 @@ async def test_viewer_cannot_run_literature_intelligence(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -1026,7 +1044,9 @@ async def test_novelty_radar_failure_emits_fail_audit_event(
     app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
     app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
         admin = await register_user(client, email="admin@example.com")
         workspace = await create_workspace(client, admin, name="Failing Novelty")
         response = await client.post(
@@ -1135,7 +1155,9 @@ async def test_viewer_cannot_run_experiment_designer(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -1175,7 +1197,9 @@ async def test_experiment_designer_failure_emits_fail_audit_event(
     app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
     app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
         admin = await register_user(client, email="admin@example.com")
         workspace = await create_workspace(client, admin, name="Failing Experiment")
         response = await client.post(
@@ -1265,7 +1289,9 @@ async def test_report_builder_requires_workspace_access_saves_report_and_emits_a
         assert "Fake source" not in final_message.content_md
 
         reports = list(
-            await session.execute(select(Report).where(Report.workspace_id == UUID(workspace["id"])))
+            await session.execute(
+                select(Report).where(Report.workspace_id == UUID(workspace["id"]))
+            )
         ).scalars()
         assert len(reports) == 1
         report = reports[0]
@@ -1298,7 +1324,9 @@ async def test_viewer_cannot_run_report_builder(
         viewer_user = (
             await session.execute(select(User).where(User.email == "viewer@example.com"))
         ).scalar_one()
-        viewer_role = (await session.execute(select(Role).where(Role.name == "Viewer"))).scalar_one()
+        viewer_role = (
+            await session.execute(select(Role).where(Role.name == "Viewer"))
+        ).scalar_one()
         await session.execute(delete(UserRole).where(UserRole.user_id == viewer_user.id))
         session.add(UserRole(user_id=viewer_user.id, role_id=viewer_role.id))
         session.add(
@@ -1338,7 +1366,9 @@ async def test_report_builder_failure_emits_fail_audit_event(
     app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
     app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
         admin = await register_user(client, email="admin@example.com")
         workspace = await create_workspace(client, admin, name="Failing Report")
         response = await client.post(
@@ -1375,7 +1405,9 @@ async def test_dataset_explorer_uses_profile_only_and_emits_audit_events(
     workspace = await create_workspace(client, admin, name="Dataset Explorer")
 
     async with sessionmaker_fixture() as session:
-        user = (await session.execute(select(User).where(User.email == "admin@example.com"))).scalar_one()
+        user = (
+            await session.execute(select(User).where(User.email == "admin@example.com"))
+        ).scalar_one()
         file_record = File(
             workspace_id=UUID(workspace["id"]),
             uploaded_by=user.id,
@@ -1422,7 +1454,7 @@ async def test_dataset_explorer_uses_profile_only_and_emits_audit_events(
                         "missing_count": 0,
                         "missing_percent": 0,
                         "unique_count": 1,
-                        "top_values": [{"value": "raw_patient_row", "count": 1}]
+                        "top_values": [{"value": "raw_patient_row", "count": 1}],
                     },
                 ],
                 "raw_patient_row": "must not reach LLM",
@@ -1496,7 +1528,9 @@ async def test_failed_provider_call_sets_run_failed(
     app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry(FailingLLMProvider())
     app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
         admin = await register_user(client, email="admin@example.com")
         workspace = await create_workspace(client, admin, name="Failing Run")
         response = await client.post(

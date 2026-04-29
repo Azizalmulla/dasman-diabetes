@@ -39,7 +39,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class Identity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "identities"
-    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_identities_provider_subject"),)
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_identities_provider_subject"),
+    )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -75,7 +77,9 @@ class Permission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class RolePermission(Base):
     __tablename__ = "role_permissions"
-    __table_args__ = (UniqueConstraint("role_id", "permission_id", name="uq_role_permissions_pair"),)
+    __table_args__ = (
+        UniqueConstraint("role_id", "permission_id", name="uq_role_permissions_pair"),
+    )
 
     role_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -131,9 +135,7 @@ class RefreshToken(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class ApiKey(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "api_keys"
-    __table_args__ = (
-        Index("ix_api_keys_org_user", "organization_id", "user_id"),
-    )
+    __table_args__ = (Index("ix_api_keys_org_user", "organization_id", "user_id"),)
 
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
