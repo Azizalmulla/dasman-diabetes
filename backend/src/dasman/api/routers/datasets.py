@@ -668,6 +668,7 @@ async def _interpret_analysis_result(
         ],
         response_format="json_object",
         temperature=0.2,
+        model_role="main",
     )
     try:
         parsed = json.loads(completion.content)

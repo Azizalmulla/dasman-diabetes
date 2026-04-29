@@ -76,6 +76,7 @@ async def classify_intent(
         ],
         response_format="json",
         temperature=0.0,
+        model_role="router",
     )
     return _parse_router_payload(completion.content), completion.model
 

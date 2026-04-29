@@ -332,6 +332,7 @@ class DiscoveryLabOrchestrator:
                 ],
                 response_format="json",
                 temperature=0.4,
+                model_role=_model_role_for_agent(agent_name),
             )
             output = _loads_json_object(completion.content)
         except Exception:
@@ -1447,6 +1448,16 @@ def _payload_json_for_llm(payload: dict[str, Any], *, max_chars: int) -> str:
     if len(payload_json) > max_chars:
         raise LLMProviderError(f"LLM payload exceeds configured limit of {max_chars} characters")
     return payload_json
+
+
+def _model_role_for_agent(agent_name: str) -> str:
+    if agent_name in {"router", "planner"}:
+        return "router"
+    if agent_name == "critic":
+        return "critic"
+    if agent_name == "safety":
+        return "safety"
+    return "main"
 
 
 def _normalize_discovery_output(

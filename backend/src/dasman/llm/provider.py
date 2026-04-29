@@ -49,6 +49,7 @@ class LLMProvider(Protocol):
         messages: list[LLMMessage],
         response_format: str | None = None,
         temperature: float = 0.2,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         """Return a model completion. All vendor calls must go through this method."""
 
@@ -60,6 +61,7 @@ class LLMProvider(Protocol):
         user_prompt: str,
         files: list[LLMFileInput],
         response_format: str | None = None,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         """Return a model completion with explicit file inputs."""
 
@@ -72,5 +74,6 @@ class LLMProvider(Protocol):
         files: list[LLMFileInput] | None = None,
         images: list[LLMImageInput] | None = None,
         response_format: str | None = None,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         """Return a model completion with explicit file and image inputs."""

@@ -28,13 +28,13 @@ async def test_openai_provider_requires_model_config() -> None:
         )
 
 
-def test_openai_provider_uses_model_specific_reasoning_effort_and_timeout() -> None:
+def test_openai_provider_uses_role_specific_reasoning_effort_and_timeout() -> None:
     settings = Settings(
         openai_api_key="test-key",
         openai_model_main="gpt-5.5",
-        openai_model_router="gpt-5.5-router",
-        openai_model_critic="gpt-5.5-critic",
-        openai_model_safety="gpt-5.5-safety",
+        openai_model_router="gpt-5.5",
+        openai_model_critic="gpt-5.5",
+        openai_model_safety="gpt-5.5",
         openai_timeout_router_seconds=12,
         openai_timeout_main_seconds=345,
         openai_timeout_critic_seconds=67,
@@ -46,12 +46,12 @@ def test_openai_provider_uses_model_specific_reasoning_effort_and_timeout() -> N
     )
     provider = OpenAIProvider(settings)
 
-    assert provider._timeout_for_model(settings.openai_model_router) == 12
-    assert provider._timeout_for_model(settings.openai_model_main) == 345
-    assert provider._timeout_for_model(settings.openai_model_critic) == 67
-    assert provider._timeout_for_model(settings.openai_model_safety) == 45
-    assert provider._reasoning_effort_for_model(settings.openai_model_router) == "low"
-    assert provider._reasoning_effort_for_model(settings.openai_model_main) == "medium"
+    assert provider._timeout_for_role("router") == 12
+    assert provider._timeout_for_role("main") == 345
+    assert provider._timeout_for_role("critic") == 67
+    assert provider._timeout_for_role("safety") == 45
+    assert provider._reasoning_effort_for_role("router") == "low"
+    assert provider._reasoning_effort_for_role("main") == "medium"
 
 
 @pytest.mark.asyncio

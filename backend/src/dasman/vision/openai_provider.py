@@ -11,6 +11,7 @@ from dasman.llm.openai_provider import (
     READ_TIMEOUT_RETRY_ATTEMPTS,
     _responses_json_object_format,
     _response_output_text,
+    _safe_openai_error_hint,
     _uses_responses_api,
 )
 from dasman.vision.provider import VisionCompletion
@@ -200,10 +201,14 @@ class OpenAIVisionProvider:
                 f"{provider_label} rejected the API key. Verify OPENAI_API_KEY in .env."
             )
         if response.status_code in {400, 404}:
+            error_hint = _safe_openai_error_hint(response)
             raise LLMConfigurationError(
                 f"{provider_label} rejected the configured model '{model}' "
-                f"for /v1/{endpoint}. {config_hint}"
+                f"for /v1/{endpoint}. {error_hint} {config_hint}"
             )
         if response.status_code >= 400:
-            raise LLMProviderError(f"{provider_label} returned HTTP {response.status_code}")
+            error_hint = _safe_openai_error_hint(response)
+            raise LLMProviderError(
+                f"{provider_label} returned HTTP {response.status_code}. {error_hint}"
+            )
         return response

@@ -28,6 +28,7 @@ class OpenAIProvider:
         messages: list[LLMMessage],
         response_format: str | None = None,
         temperature: float = 0.2,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         try:
             self.settings.validate_llm_runtime()
@@ -37,11 +38,13 @@ class OpenAIProvider:
         if _uses_responses_api(model):
             return await self._complete_with_responses_api(
                 model=model,
+                model_role=model_role,
                 messages=messages,
                 response_format=response_format,
             )
         return await self._complete_with_chat_completions(
             model=model,
+            model_role=model_role,
             messages=messages,
             response_format=response_format,
             temperature=temperature,
@@ -55,9 +58,11 @@ class OpenAIProvider:
         user_prompt: str,
         files: list[LLMFileInput],
         response_format: str | None = None,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         return await self.complete_with_attachments(
             model=model,
+            model_role=model_role,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             files=files,
@@ -74,6 +79,7 @@ class OpenAIProvider:
         files: list[LLMFileInput] | None = None,
         images: list[LLMImageInput] | None = None,
         response_format: str | None = None,
+        model_role: str | None = None,
     ) -> LLMCompletion:
         try:
             self.settings.validate_llm_runtime()
@@ -111,7 +117,7 @@ class OpenAIProvider:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": content},
             ],
-            "reasoning": {"effort": self._reasoning_effort_for_model(model)},
+            "reasoning": {"effort": self._reasoning_effort_for_role(model_role)},
         }
         if response_format == "json":
             payload["text"] = {"format": _responses_json_object_format()}
@@ -124,7 +130,7 @@ class OpenAIProvider:
             config_hint=(
                 "Set OPENAI_MODEL_MAIN in .env to a Responses API model that supports file and image inputs."
             ),
-            timeout_seconds=self._timeout_for_model(model),
+            timeout_seconds=self._timeout_for_role(model_role),
         )
         data = response.json()
         content_text = _response_output_text(data)
@@ -142,6 +148,7 @@ class OpenAIProvider:
         self,
         *,
         model: str,
+        model_role: str | None,
         messages: list[LLMMessage],
         response_format: str | None,
         temperature: float,
@@ -165,7 +172,7 @@ class OpenAIProvider:
                 "Set OPENAI_MODEL_MAIN/ROUTER/CRITIC/SAFETY in .env to a "
                 "Chat Completions model available to your OpenAI account."
             ),
-            timeout_seconds=self._timeout_for_model(model),
+            timeout_seconds=self._timeout_for_role(model_role),
         )
 
         data = response.json()
@@ -186,6 +193,7 @@ class OpenAIProvider:
         self,
         *,
         model: str,
+        model_role: str | None,
         messages: list[LLMMessage],
         response_format: str | None,
     ) -> LLMCompletion:
@@ -194,7 +202,7 @@ class OpenAIProvider:
             "input": [
                 {"role": message.role, "content": message.content} for message in messages
             ],
-            "reasoning": {"effort": self._reasoning_effort_for_model(model)},
+            "reasoning": {"effort": self._reasoning_effort_for_role(model_role)},
         }
         if response_format == "json":
             payload["text"] = {"format": _responses_json_object_format()}
@@ -208,7 +216,7 @@ class OpenAIProvider:
                 "Set OPENAI_MODEL_MAIN/ROUTER/CRITIC/SAFETY in .env to a "
                 "Responses API model available to your OpenAI account."
             ),
-            timeout_seconds=self._timeout_for_model(model),
+            timeout_seconds=self._timeout_for_role(model_role),
         )
 
         data = response.json()
@@ -223,21 +231,23 @@ class OpenAIProvider:
             output_tokens=int(usage.get("output_tokens") or 0),
         )
 
-    def _timeout_for_model(self, model: str) -> float:
-        if model == self.settings.openai_model_router:
+    def _timeout_for_role(self, model_role: str | None) -> float:
+        role = _normalized_model_role(model_role)
+        if role == "router":
             return self.settings.openai_timeout_router_seconds
-        if model == self.settings.openai_model_critic:
+        if role == "critic":
             return self.settings.openai_timeout_critic_seconds
-        if model == self.settings.openai_model_safety:
+        if role == "safety":
             return self.settings.openai_timeout_safety_seconds
         return self.settings.openai_timeout_main_seconds
 
-    def _reasoning_effort_for_model(self, model: str) -> str:
-        if model == self.settings.openai_model_router:
+    def _reasoning_effort_for_role(self, model_role: str | None) -> str:
+        role = _normalized_model_role(model_role)
+        if role == "router":
             return self.settings.openai_reasoning_effort_router
-        if model == self.settings.openai_model_critic:
+        if role == "critic":
             return self.settings.openai_reasoning_effort_critic
-        if model == self.settings.openai_model_safety:
+        if role == "safety":
             return self.settings.openai_reasoning_effort_safety
         return self.settings.openai_reasoning_effort_main
 
@@ -279,12 +289,16 @@ class OpenAIProvider:
                 f"{provider_label} rejected the API key. Verify OPENAI_API_KEY in .env."
             )
         if response.status_code in {400, 404}:
+            error_hint = _safe_openai_error_hint(response)
             raise LLMConfigurationError(
                 f"{provider_label} rejected the configured model '{model}' "
-                f"for /v1/{endpoint}. {config_hint}"
+                f"for /v1/{endpoint}. {error_hint} {config_hint}"
             )
         if response.status_code >= 400:
-            raise LLMProviderError(f"{provider_label} returned HTTP {response.status_code}")
+            error_hint = _safe_openai_error_hint(response)
+            raise LLMProviderError(
+                f"{provider_label} returned HTTP {response.status_code}. {error_hint}"
+            )
         return response
 
 
@@ -293,13 +307,42 @@ def _uses_responses_api(model: str) -> bool:
     return normalized.startswith("gpt-5")
 
 
+def _normalized_model_role(model_role: str | None) -> str:
+    role = (model_role or "main").lower().replace("-", "_")
+    if role in {"router", "planner", "router_planner"}:
+        return "router"
+    if role in {"critic", "safety", "main"}:
+        return role
+    return "main"
+
+
 def _responses_json_object_format() -> dict:
     return {
         "type": "json_schema",
         "name": "dasman_json_object",
-        "schema": {"type": "object", "additionalProperties": True},
+        "schema": {"type": "object", "properties": {}, "additionalProperties": True},
         "strict": False,
     }
+
+
+def _safe_openai_error_hint(response: httpx.Response) -> str:
+    try:
+        error = response.json().get("error", {})
+    except ValueError:
+        return ""
+    if not isinstance(error, dict):
+        return ""
+    parts = []
+    code = error.get("code")
+    param = error.get("param")
+    message = error.get("message")
+    if code:
+        parts.append(f"code={code}")
+    if param:
+        parts.append(f"param={param}")
+    if isinstance(message, str) and message:
+        parts.append(f"message={message[:240]}")
+    return f"OpenAI error ({'; '.join(parts)})." if parts else ""
 
 
 def _response_output_text(data: dict) -> str:
