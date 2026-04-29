@@ -59,16 +59,16 @@ class DatasetStatus(StrEnum):
 
 
 class AgentRunMode(StrEnum):
-    DISCOVERY_LAB = "discovery_lab"
+    DISCOVERY_LAB = "discovery"
     HYPOTHESIS_EXPLORER = "hypothesis_explorer"
-    LITERATURE_INTELLIGENCE = "literature_intelligence"
-    NOVELTY_RADAR = "novelty_radar"
-    DATASET_EXPLORER = "dataset_explorer"
-    IMAGING_ASSISTANT = "imaging_assistant"
-    PDF_INTELLIGENCE = "pdf_intelligence"
-    COMBINED_ATTACHMENT_INTELLIGENCE = "combined_attachment_intelligence"
-    EXPERIMENT_DESIGNER = "experiment_designer"
-    REPORT_BUILDER = "report_builder"
+    LITERATURE_INTELLIGENCE = "literature"
+    NOVELTY_RADAR = "novelty"
+    DATASET_EXPLORER = "dataset"
+    IMAGING_ASSISTANT = "imaging"
+    PDF_INTELLIGENCE = "pdf"
+    COMBINED_ATTACHMENT_INTELLIGENCE = "combined"
+    EXPERIMENT_DESIGNER = "experiment"
+    REPORT_BUILDER = "report"
 
 
 class CreativityLevel(StrEnum):

@@ -88,7 +88,7 @@ export default function ReportsPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "report_builder",
+            mode: "report",
             creativity_level: "balanced",
             prompt,
             options: {

@@ -530,20 +530,21 @@ export type WorkspaceResearchBrain = {
     updated_at?: string;
   };
   source_material: Record<string, unknown>;
+  live_counts: Record<string, number>;
   safety_rules: Record<string, unknown>;
 };
 
 export type IntentTool =
   | "auto"
-  | "discovery_lab"
-  | "literature_intelligence"
-  | "novelty_radar"
-  | "experiment_designer"
-  | "report_builder"
-  | "dataset_explorer"
-  | "imaging_assistant"
-  | "pdf_intelligence"
-  | "combined_attachment_intelligence"
+  | "discovery"
+  | "literature"
+  | "novelty"
+  | "experiment"
+  | "report"
+  | "dataset"
+  | "imaging"
+  | "pdf"
+  | "combined"
   | "ask_clarification";
 
 export type IntentConfidence = "low" | "medium" | "high";

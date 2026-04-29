@@ -2,19 +2,21 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from dasman.workflows import normalize_workflow_id
 
 
 class IntentTool(StrEnum):
-    DISCOVERY_LAB = "discovery_lab"
-    LITERATURE_INTELLIGENCE = "literature_intelligence"
-    NOVELTY_RADAR = "novelty_radar"
-    EXPERIMENT_DESIGNER = "experiment_designer"
-    REPORT_BUILDER = "report_builder"
-    DATASET_EXPLORER = "dataset_explorer"
-    IMAGING_ASSISTANT = "imaging_assistant"
-    PDF_INTELLIGENCE = "pdf_intelligence"
-    COMBINED_ATTACHMENT_INTELLIGENCE = "combined_attachment_intelligence"
+    DISCOVERY_LAB = "discovery"
+    LITERATURE_INTELLIGENCE = "literature"
+    NOVELTY_RADAR = "novelty"
+    EXPERIMENT_DESIGNER = "experiment"
+    REPORT_BUILDER = "report"
+    DATASET_EXPLORER = "dataset"
+    IMAGING_ASSISTANT = "imaging"
+    PDF_INTELLIGENCE = "pdf"
+    COMBINED_ATTACHMENT_INTELLIGENCE = "combined"
     PLAIN_CHAT = "plain_chat"
     ASK_CLARIFICATION = "ask_clarification"
 
@@ -60,6 +62,14 @@ class IntentClassifyRequest(BaseModel):
     attached: IntentAttachmentContext = Field(default_factory=IntentAttachmentContext)
     forced_tool: IntentTool | None = None
 
+    @field_validator("forced_tool", mode="before")
+    @classmethod
+    def normalize_forced_tool(cls, value: object) -> object:
+        if value is None:
+            return value
+        normalized = normalize_workflow_id(value)
+        return normalized if normalized != str(value) else value
+
 
 class IntentRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -68,6 +78,11 @@ class IntentRunRequest(BaseModel):
     creativity_level: str = "balanced"
     prompt: str
     options: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def normalize_mode(cls, value: object) -> object:
+        return normalize_workflow_id(value)
 
 
 class IntentClassifyResponse(BaseModel):

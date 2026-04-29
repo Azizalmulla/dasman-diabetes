@@ -109,7 +109,7 @@ export default function ExperimentDesignerPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "experiment_designer",
+            mode: "experiment",
             creativity_level: creativityLevel,
             prompt: idea,
             options: { study_preference: studyPreference },

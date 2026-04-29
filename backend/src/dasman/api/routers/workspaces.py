@@ -12,12 +12,13 @@ from dasman.core.workspace_access import (
     ensure_can_read_workspace,
     is_admin,
 )
-from dasman.db.models.agent import AgentRun
+from dasman.db.models.agent import AgentRun, AgentStep
 from dasman.db.models.content import AnalysisJob, Dataset, File, Hypothesis, Message, Report
 from dasman.db.models.enums import MessageRole, WorkspaceMemberRole, WorkspaceStatus
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace, WorkspaceMember
 from dasman.db.session import get_db_session
+from dasman.evidence.status import resolve_evidence_status
 from dasman.memory.workspace_context import WorkspaceContextBuilder
 from dasman.schemas.workspace import (
     WorkspaceCreateRequest,
@@ -33,6 +34,7 @@ from dasman.schemas.workspace import (
     WorkspaceResponse,
     WorkspaceUpdateRequest,
 )
+from dasman.workflows import normalize_workflow_id, workflow_display_name
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -72,13 +74,13 @@ def _title_from_markdown(value: str, fallback: str) -> str:
 
 def _artifact_type_for_mode(mode: str) -> str:
     return {
-        "discovery_lab": "hypothesis",
-        "literature_intelligence": "literature_brief",
-        "novelty_radar": "novelty_assessment",
-        "experiment_designer": "experiment_design",
-        "report_builder": "report",
-        "dataset_explorer": "dataset_profile_summary",
-    }.get(mode, mode)
+        "discovery": "hypothesis",
+        "literature": "literature_brief",
+        "novelty": "novelty_assessment",
+        "experiment": "experiment_design",
+        "report": "report",
+        "dataset": "dataset_profile_summary",
+    }.get(normalize_workflow_id(mode), normalize_workflow_id(mode))
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -194,6 +196,16 @@ async def get_workspace_overview(
         .limit(8)
     )
     recent_runs = list(runs_result.scalars())
+    latest_step_output_by_run: dict[UUID, dict] = {}
+    if recent_runs:
+        steps_result = await db.execute(
+            select(AgentStep)
+            .where(AgentStep.agent_run_id.in_([run.id for run in recent_runs]))
+            .order_by(AgentStep.agent_run_id, AgentStep.ordinal.asc())
+        )
+        for step in steps_result.scalars():
+            if isinstance(step.output_json, dict):
+                latest_step_output_by_run[step.agent_run_id] = step.output_json
 
     reports_result = await db.execute(
         select(Report)
@@ -246,10 +258,10 @@ async def get_workspace_overview(
             artifact_type=_artifact_type_for_mode(agent_run.mode.value),
             title=_title_from_markdown(
                 message.content_md,
-                agent_run.mode.value.replace("_", " ").title(),
+                    workflow_display_name(agent_run.mode.value),
             ),
             excerpt=_text_excerpt(message.content_md),
-            source_label=agent_run.mode.value.replace("_", " ").title(),
+                source_label=workflow_display_name(agent_run.mode.value),
             created_at=message.created_at,
             agent_run_id=agent_run.id,
         )
@@ -289,10 +301,13 @@ async def get_workspace_overview(
         recent_agent_runs=[
             WorkspaceRecentRunOut(
                 id=run.id,
-                mode=run.mode.value,
+                mode=normalize_workflow_id(run.mode.value),
                 status=run.status.value,
                 prompt=_text_excerpt(str(run.input_json.get("prompt") or ""), limit=180),
-                evidence_status=run.input_json.get("evidence_status"),
+                evidence_status=resolve_evidence_status(
+                    output=latest_step_output_by_run.get(run.id),
+                    agent_run=run,
+                ),
                 started_at=run.started_at,
                 finished_at=run.finished_at,
                 error=_safe_error_summary(run.error),
@@ -353,6 +368,7 @@ async def get_workspace_research_brain(
         workspace_id=workspace_id,
         research_state=context.get("research_state", {}),
         source_material=context.get("source_material", {}),
+        live_counts=context.get("live_counts", {}),
         safety_rules=context.get("safety_rules", {}),
     )
 

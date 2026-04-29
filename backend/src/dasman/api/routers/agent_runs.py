@@ -51,9 +51,12 @@ from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
 from dasman.evidence.adapters import ExternalEvidenceToolset, build_default_evidence_toolset
+from dasman.evidence.status import resolve_evidence_status
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
+from dasman.memory.context_budgeter import ContextBudgeter
 from dasman.memory.extractor import update_memory_from_workflow
+from dasman.memory.workspace_context import WorkspaceContextBuilder
 from dasman.storage.local import local_path_from_storage_uri
 from dasman.vision.provider import VisionProvider
 from dasman.vision.registry import build_vision_provider
@@ -219,10 +222,22 @@ async def create_agent_run(
                 "PDF Intelligence, and Combined Attachment Intelligence runs are supported"
             ),
         )
-    if len(payload.prompt.strip()) > settings.max_agent_prompt_chars:
+    original_user_prompt = _option_text(payload, "original_user_prompt") or payload.prompt
+    resolved_prompt = _option_text(payload, "resolved_prompt") or payload.prompt
+    memory_context = await WorkspaceContextBuilder(db).build(workspace.id)
+    budgeted_prompt = ContextBudgeter(memory_context).for_agent_prompt(
+        mode=payload.mode,
+        original_user_prompt=original_user_prompt,
+        resolved_prompt=resolved_prompt,
+    )
+    run_prompt = budgeted_prompt.prompt
+    if len(run_prompt.strip()) > settings.max_agent_prompt_chars:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"Prompt exceeds the configured limit of {settings.max_agent_prompt_chars} characters",
+            detail=(
+                f"Budgeted prompt exceeds the configured limit of "
+                f"{settings.max_agent_prompt_chars} characters"
+            ),
         )
     if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
         await _validate_image_references_for_payload(
@@ -248,8 +263,6 @@ async def create_agent_run(
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
     notice = _notice_for_mode(payload.mode)
-    original_user_prompt = _option_text(payload, "original_user_prompt") or payload.prompt
-    resolved_prompt = _option_text(payload, "resolved_prompt") or payload.prompt
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
@@ -258,9 +271,13 @@ async def create_agent_run(
         mode=payload.mode,
         creativity_level=payload.creativity_level,
         input_json={
-            "prompt": payload.prompt,
+            "prompt": run_prompt,
             "original_user_prompt": original_user_prompt,
             "resolved_prompt": resolved_prompt,
+            "context_budget": {
+                "budget_chars": budgeted_prompt.budget_chars,
+                "actual_chars": len(run_prompt),
+            },
             "workflow": workflow,
             "evidence_status": "pending",
             "real_evidence_tools_enabled": settings.enable_real_evidence_tools,
@@ -392,7 +409,7 @@ async def create_agent_run(
             )
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 pdf_payloads=pdf_payloads,
             )
             content_md = render_pdf_markdown(final_output)
@@ -405,7 +422,7 @@ async def create_agent_run(
             )
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 attachment_payload=attachment_payload,
             )
             content_md = render_combined_attachment_markdown(final_output)
@@ -432,7 +449,7 @@ async def create_agent_run(
         elif payload.mode == AgentRunMode.EXPERIMENT_DESIGNER:
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 design_preference=_design_preference_for_payload(payload),
                 creativity_level=payload.creativity_level.value,
             )
@@ -440,24 +457,30 @@ async def create_agent_run(
         elif payload.mode == AgentRunMode.NOVELTY_RADAR:
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 strictness_level=payload.creativity_level.value,
             )
             content_md = render_novelty_markdown(final_output)
         elif payload.mode == AgentRunMode.LITERATURE_INTELLIGENCE:
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 focus_area=_literature_focus_for_payload(payload),
             )
             content_md = render_literature_markdown(final_output)
         else:
             final_output = await orchestrator.run(
                 agent_run,
-                prompt=payload.prompt,
+                prompt=run_prompt,
                 creativity_level=payload.creativity_level.value,
             )
             content_md = render_discovery_markdown(final_output)
+        evidence_status = resolve_evidence_status(output=final_output, agent_run=agent_run)
+        final_output["evidence_status"] = evidence_status
+        agent_run.input_json = {
+            **agent_run.input_json,
+            "evidence_status": evidence_status,
+        }
         await update_memory_from_workflow(
             db,
             workspace_id=workspace_id,
@@ -508,7 +531,7 @@ async def create_agent_run(
             entity_id=agent_run.id,
             metadata={
                 "workspace_id": str(workspace_id),
-                "evidence_status": final_output.get("evidence_status"),
+                "evidence_status": evidence_status,
             },
             request=request,
         )
@@ -568,23 +591,7 @@ async def create_agent_run(
 
 
 def _workflow_for_mode(mode: AgentRunMode) -> str:
-    if mode == AgentRunMode.LITERATURE_INTELLIGENCE:
-        return "literature_intelligence"
-    if mode == AgentRunMode.NOVELTY_RADAR:
-        return "novelty_radar"
-    if mode == AgentRunMode.EXPERIMENT_DESIGNER:
-        return "experiment_designer"
-    if mode == AgentRunMode.REPORT_BUILDER:
-        return "report_builder"
-    if mode == AgentRunMode.DATASET_EXPLORER:
-        return "dataset_explorer"
-    if mode == AgentRunMode.IMAGING_ASSISTANT:
-        return "imaging_assistant"
-    if mode == AgentRunMode.PDF_INTELLIGENCE:
-        return "pdf_intelligence"
-    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
-        return "combined_attachment_intelligence"
-    return "discovery_lab"
+    return mode.value
 
 
 def _model_profile_for_mode(mode: AgentRunMode) -> str:
@@ -640,14 +647,14 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
     if mode == AgentRunMode.REPORT_BUILDER:
         return "report"
     if mode == AgentRunMode.DATASET_EXPLORER:
-        return "dataset_explorer"
+        return "dataset"
     if mode == AgentRunMode.IMAGING_ASSISTANT:
         return "imaging"
     if mode == AgentRunMode.PDF_INTELLIGENCE:
-        return "pdf_intelligence"
+        return "pdf"
     if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
-        return "combined_attachment_intelligence"
-    return "discovery_lab"
+        return "combined"
+    return "discovery"
 
 
 def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:

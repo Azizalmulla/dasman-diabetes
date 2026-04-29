@@ -80,6 +80,7 @@ export function ChatComposer({
             ref={textareaRef}
             value={value}
             onChange={(event) => setValue(event.target.value)}
+            onInput={(event) => setValue(event.currentTarget.value)}
             onKeyDown={handleKeyDown}
             placeholder="Ask a research question…"
             rows={3}

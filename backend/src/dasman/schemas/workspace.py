@@ -107,4 +107,5 @@ class WorkspaceResearchBrainResponse(BaseModel):
     workspace_id: UUID
     research_state: dict
     source_material: dict
+    live_counts: dict
     safety_rules: dict

@@ -538,13 +538,9 @@ async def run_external_evidence_toolset(
 
 
 def evidence_status_for_results(results: list[EvidenceToolResult]) -> str:
-    items = [item for result in results for item in result.items]
-    errors = [result for result in results if result.error]
-    if not items:
-        return "no_external_evidence_found"
-    if errors:
-        return "partial_external_evidence"
-    return "real_external_evidence"
+    from dasman.evidence.status import resolve_evidence_status
+
+    return resolve_evidence_status(tool_results=results)
 
 
 def all_tools_failed(results: list[EvidenceToolResult]) -> bool:

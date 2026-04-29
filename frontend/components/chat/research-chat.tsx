@@ -30,27 +30,27 @@ type LocalTurn = {
 };
 
 const TOOL_TO_MODE = {
-  "discovery-lab": "discovery_lab",
-  literature: "literature_intelligence",
-  novelty: "novelty_radar",
-  "experiment-design": "experiment_designer",
-  reports: "report_builder",
-  datasets: "dataset_explorer",
-  imaging: "imaging_assistant",
-  "pdf-intelligence": "pdf_intelligence",
-  "combined-attachments": "combined_attachment_intelligence",
+  "discovery-lab": "discovery",
+  literature: "literature",
+  novelty: "novelty",
+  "experiment-design": "experiment",
+  reports: "report",
+  datasets: "dataset",
+  imaging: "imaging",
+  "pdf-intelligence": "pdf",
+  "combined-attachments": "combined",
 } as const;
 
 const MODE_LABEL: Record<string, string> = {
-  discovery_lab: "Discovery Lab",
-  literature_intelligence: "Literature Intelligence",
-  novelty_radar: "Novelty Radar",
-  experiment_designer: "Experiment Designer",
-  report_builder: "Report Builder",
-  dataset_explorer: "Dataset Explorer",
-  imaging_assistant: "Imaging Assistant",
-  pdf_intelligence: "File Intelligence",
-  combined_attachment_intelligence: "Combined Attachment Intelligence",
+  discovery: "Discovery Lab",
+  literature: "Literature Intelligence",
+  novelty: "Novelty Radar",
+  experiment: "Experiment Designer",
+  report: "Report Builder",
+  dataset: "Dataset Explorer",
+  imaging: "Imaging Assistant",
+  pdf: "PDF Intelligence",
+  combined: "Combined Attachment Intelligence",
 };
 
 const MAX_ATTACHMENTS = 5;

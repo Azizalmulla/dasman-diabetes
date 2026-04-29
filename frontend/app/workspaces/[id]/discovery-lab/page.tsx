@@ -148,7 +148,7 @@ export default function DiscoveryLabPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "discovery_lab",
+            mode: "discovery",
             creativity_level: creativityLevel,
             prompt,
           }),

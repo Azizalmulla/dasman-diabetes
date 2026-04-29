@@ -201,7 +201,7 @@ export default function DatasetExplorerPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "dataset_explorer",
+            mode: "dataset",
             creativity_level: "balanced",
             prompt: "Interpret this dataset profile and suggest safe diabetes research analyses.",
             options: { dataset_id: selectedDatasetId },

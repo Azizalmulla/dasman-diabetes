@@ -66,3 +66,18 @@ def test_normalize_router_payload_defaults_invalid_options() -> None:
 
     assert normalized["tool"] == IntentTool.REPORT_BUILDER
     assert normalized["arguments"]["report_type"] == "research_proposal"
+
+
+def test_normalize_router_payload_accepts_short_workflow_ids() -> None:
+    payload = {
+        "tool_choice": {
+            "name": "novelty",
+            "arguments": {"prompt": "is this novel?"},
+        },
+        "confidence": "high",
+        "rationale": "novelty phrasing",
+    }
+
+    normalized = normalize_router_payload(payload, original_prompt="original")
+
+    assert normalized["tool"] == IntentTool.NOVELTY_RADAR

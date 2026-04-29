@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,7 +22,8 @@ from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
-from dasman.memory.workspace_context import WorkspaceContextBuilder, resolve_followup_prompt
+from dasman.memory.context_budgeter import ContextBudgeter
+from dasman.memory.workspace_context import WorkspaceContextBuilder
 from dasman.schemas.intent import (
     IntentClassifyRequest,
     IntentClassifyResponse,
@@ -66,7 +66,8 @@ async def classify_workflow_intent(
         db, payload=payload, workspace_id=workspace.id, settings=settings
     )
     memory_context = await WorkspaceContextBuilder(db).build(workspace.id)
-    resolved_prompt = resolve_followup_prompt(payload.prompt, memory_context)
+    budgeter = ContextBudgeter(memory_context)
+    resolved_prompt = budgeter.resolve_followup_prompt(payload.prompt)
 
     if payload.forced_tool is not None:
         response = await _response_for_forced_tool(
@@ -83,6 +84,7 @@ async def classify_workflow_intent(
             workspace=workspace,
             attachments=attachments,
             memory_context=memory_context,
+            budgeter=budgeter,
             resolved_prompt=resolved_prompt,
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
@@ -117,6 +119,7 @@ async def _response_for_router(
     workspace: Workspace,
     attachments: list[IntentAttachmentItem],
     memory_context: dict,
+    budgeter: ContextBudgeter,
     resolved_prompt: str,
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
@@ -139,12 +142,11 @@ async def _response_for_router(
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
-            prompt=_router_prompt_with_context(
-                original_prompt=payload.prompt,
+            prompt=budgeter.for_intent_routing(
+                original_user_prompt=payload.prompt,
                 resolved_prompt=resolved_prompt,
-                attachments=attachments,
-                memory_context=memory_context,
-            ),
+                attachments=_attachment_metadata(attachments),
+            ).prompt,
         )
         normalized = normalize_router_payload(raw, original_prompt=payload.prompt)
         if resolved_prompt != payload.prompt.strip():
@@ -636,20 +638,8 @@ async def _legacy_attachment_items(
     return []
 
 
-def _router_prompt_with_context(
-    *,
-    original_prompt: str,
-    resolved_prompt: str,
-    attachments: list[IntentAttachmentItem],
-    memory_context: dict,
-) -> str:
-    metadata = []
-    memory_payload = {
-        "original_user_prompt": original_prompt.strip(),
-        "resolved_prompt": resolved_prompt.strip(),
-        "workspace_research_memory": memory_context,
-    }
-    metadata = [
+def _attachment_metadata(attachments: list[IntentAttachmentItem]) -> list[dict[str, object]]:
+    return [
         {
             "id": str(item.id),
             "type": item.type.value,
@@ -660,14 +650,6 @@ def _router_prompt_with_context(
         }
         for item in attachments
     ]
-    if metadata:
-        memory_payload["attached_file_metadata_only"] = metadata
-    return (
-        f"{resolved_prompt.strip()}\n\n"
-        "Workspace research context for intent routing and follow-up resolution "
-        "(metadata and summaries only; no raw dataset rows or image bytes):\n"
-        f"{json.dumps(memory_payload, default=str)}"
-    )
 
 
 def _memory_options(

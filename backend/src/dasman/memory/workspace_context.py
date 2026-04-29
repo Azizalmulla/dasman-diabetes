@@ -4,7 +4,7 @@ import json
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.db.models.agent import AgentRun
@@ -18,28 +18,12 @@ from dasman.db.models.content import (
     Report,
 )
 from dasman.db.models.workspace import WorkspaceResearchState
+from dasman.evidence.status import resolve_evidence_status
+from dasman.memory.context_budgeter import ContextBudgeter
+from dasman.workflows import normalize_workflow_id
 
 MEMORY_CONTEXT_MAX_CHARS = 8_000
 EXCERPT_CHARS = 600
-
-FOLLOW_UP_REFERENCES = {
-    "this idea",
-    "that idea",
-    "the idea",
-    "it",
-    "this",
-    "that",
-    "previous output",
-    "last output",
-    "above",
-    "strongest one",
-    "best one",
-    "strongest hypothesis",
-    "best hypothesis",
-    "strongest direction",
-    "best direction",
-}
-
 
 class WorkspaceContextBuilder:
     """Build a capped, metadata-only research context for a single workspace."""
@@ -63,6 +47,7 @@ class WorkspaceContextBuilder:
                 "literature_results": await self._literature_results(workspace_id),
                 "analysis_jobs": await self._analysis_jobs(workspace_id),
             },
+            "live_counts": await self._live_counts(workspace_id),
             "safety_rules": {
                 "workspace_scoped_only": True,
                 "raw_dataset_rows_included": False,
@@ -109,13 +94,14 @@ class WorkspaceContextBuilder:
         return [
             {
                 "id": str(run.id),
-                "mode": run.mode.value,
+                "mode": normalize_workflow_id(run.mode.value),
                 "status": run.status.value,
                 "prompt": _truncate(str(run.input_json.get("prompt") or "")),
                 "original_user_prompt": _truncate(
                     str(run.input_json.get("original_user_prompt") or "")
                 ),
                 "resolved_prompt": _truncate(str(run.input_json.get("resolved_prompt") or "")),
+                "evidence_status": resolve_evidence_status(agent_run=run),
                 "started_at": run.started_at.isoformat(),
             }
             for run in result.scalars()
@@ -254,46 +240,48 @@ class WorkspaceContextBuilder:
             for job in result.scalars()
         ]
 
+    async def _live_counts(self, workspace_id: UUID) -> dict[str, int]:
+        async def count(query) -> int:
+            result = await self.db.execute(query)
+            return int(result.scalar_one() or 0)
+
+        return {
+            "runs": await count(
+                select(func.count()).select_from(AgentRun).where(AgentRun.workspace_id == workspace_id)
+            ),
+            "reports": await count(
+                select(func.count()).select_from(Report).where(Report.workspace_id == workspace_id)
+            ),
+            "datasets": await count(
+                select(func.count())
+                .select_from(Dataset)
+                .join(File, Dataset.file_id == File.id)
+                .where(File.workspace_id == workspace_id)
+            ),
+            "images": await count(
+                select(func.count())
+                .select_from(Image)
+                .join(File, Image.file_id == File.id)
+                .where(File.workspace_id == workspace_id)
+            ),
+            "files": await count(
+                select(func.count()).select_from(File).where(File.workspace_id == workspace_id)
+            ),
+            "literature_results": await count(
+                select(func.count())
+                .select_from(LiteratureResult)
+                .where(LiteratureResult.workspace_id == workspace_id)
+            ),
+            "analysis_jobs": await count(
+                select(func.count())
+                .select_from(AnalysisJob)
+                .where(AnalysisJob.workspace_id == workspace_id)
+            ),
+        }
+
 
 def resolve_followup_prompt(prompt: str, memory_context: dict[str, Any]) -> str:
-    text = prompt.strip()
-    if not text or not _looks_like_followup(text):
-        return text
-
-    state = memory_context.get("research_state", {})
-    if not isinstance(state, dict) or not state.get("has_memory"):
-        return text
-
-    anchors = _memory_anchors(state)
-    if not anchors:
-        return text
-
-    resolved = {
-        "original_follow_up": text,
-        "resolved_reference_context": anchors,
-        "resolved_task": (
-            "Use the referenced workspace research memory to answer the user's follow-up "
-            "without requiring them to repeat the previous output."
-        ),
-    }
-    return f"{text}\n\nResolved workspace reference:\n{json.dumps(resolved, default=str)}"
-
-
-def _looks_like_followup(prompt: str) -> bool:
-    text = f" {prompt.lower()} "
-    return any(f" {phrase} " in text for phrase in FOLLOW_UP_REFERENCES)
-
-
-def _memory_anchors(state: dict[str, Any]) -> dict[str, Any]:
-    strongest = state.get("strongest_direction")
-    hypotheses = state.get("active_hypotheses")
-    return {
-        "current_research_goal": state.get("current_research_goal"),
-        "strongest_direction": strongest if isinstance(strongest, dict) else {},
-        "active_hypotheses": hypotheses[:3] if isinstance(hypotheses, list) else [],
-        "open_questions": state.get("open_questions", [])[:5],
-        "next_steps": state.get("next_steps", [])[:5],
-    }
+    return ContextBudgeter(memory_context).resolve_followup_prompt(prompt)
 
 
 def _state_payload(state: WorkspaceResearchState | None) -> dict[str, Any]:
@@ -305,7 +293,7 @@ def _state_payload(state: WorkspaceResearchState | None) -> dict[str, Any]:
         "active_hypotheses": state.active_hypotheses_json[:5],
         "evidence_map": state.evidence_map_json,
         "mechanisms": state.mechanisms_json[:8],
-        "artifacts": state.artifacts_json,
+        "artifacts": _semantic_artifacts(state.artifacts_json),
         "strongest_direction": state.strongest_direction_json,
         "open_questions": state.open_questions_json[:8],
         "next_steps": state.next_steps_json[:8],
@@ -331,6 +319,14 @@ def _cap_context(context: dict[str, Any]) -> dict[str, Any]:
         state["open_questions"] = state.get("open_questions", [])[:4]
         state["next_steps"] = state.get("next_steps", [])[:4]
     return context
+
+
+def _semantic_artifacts(value: dict | None) -> dict[str, Any]:
+    artifacts = value if isinstance(value, dict) else {}
+    return {
+        "generated_reports": list(artifacts.get("generated_reports") or [])[:8],
+        "latest_outputs": list(artifacts.get("latest_outputs") or [])[:10],
+    }
 
 
 def _truncate(value: str | None, max_chars: int = EXCERPT_CHARS) -> str:

@@ -94,7 +94,7 @@ export function ResearchBrainPanel({
     "recommendation",
   ]);
   const evidence = state.evidence_map ?? {};
-  const artifacts = state.artifacts ?? {};
+  const liveCounts = brain?.live_counts ?? {};
 
   return (
     <div className="space-y-4">
@@ -153,10 +153,11 @@ export function ResearchBrainPanel({
       <PanelSection title="Sources / Artifacts / Files">
         <div className="space-y-2 text-xs text-text-secondary">
           <p>{countLabel(valueAsList(evidence.sources).length, "source")}</p>
-          <p>{countLabel(valueAsList(artifacts.agent_runs).length, "run artifact")}</p>
-          <p>{countLabel(valueAsList(artifacts.used_files).length, "file")}</p>
-          <p>{countLabel(valueAsList(artifacts.used_datasets).length, "dataset")}</p>
-          <p>{countLabel(valueAsList(artifacts.used_images).length, "image")}</p>
+          <p>{countLabel(numberCount(liveCounts.runs), "run")}</p>
+          <p>{countLabel(numberCount(liveCounts.reports), "report")}</p>
+          <p>{countLabel(numberCount(liveCounts.files), "file")}</p>
+          <p>{countLabel(numberCount(liveCounts.datasets), "dataset")}</p>
+          <p>{countLabel(numberCount(liveCounts.images), "image")}</p>
         </div>
       </PanelSection>
 
@@ -244,4 +245,8 @@ function valueAsList(value: unknown): unknown[] {
 
 function countLabel(count: number, singular: string) {
   return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+function numberCount(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }

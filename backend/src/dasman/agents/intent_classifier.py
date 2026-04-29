@@ -7,6 +7,7 @@ from dasman.llm.prompts import PromptRegistry
 from dasman.llm.provider import LLMMessage
 from dasman.llm.registry import LLMRegistry
 from dasman.schemas.intent import IntentConfidence, IntentTool
+from dasman.workflows import normalize_workflow_id
 
 TEXT_WORKFLOW_TOOLS = {
     IntentTool.DISCOVERY_LAB,
@@ -100,7 +101,7 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
     if not isinstance(tool_name, str):
         raise IntentRouterError("Router response did not include a tool name")
     try:
-        tool = IntentTool(tool_name)
+        tool = IntentTool(normalize_workflow_id(tool_name))
     except ValueError as exc:
         raise IntentRouterError("Router selected an unsupported tool") from exc
     if tool not in ALLOWED_TOOLS:

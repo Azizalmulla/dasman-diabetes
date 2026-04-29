@@ -112,7 +112,7 @@ export default function LiteratureIntelligencePage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "literature_intelligence",
+            mode: "literature",
             creativity_level: "balanced",
             prompt: question,
             options: { focus_area: focusArea },

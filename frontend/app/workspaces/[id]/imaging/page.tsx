@@ -161,7 +161,7 @@ export default function ImagingAssistantPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "imaging_assistant",
+            mode: "imaging",
             creativity_level: "balanced",
             prompt: "Analyze this uploaded image for cautious research-support visual observations only.",
             options: { image_id: selectedImageId },

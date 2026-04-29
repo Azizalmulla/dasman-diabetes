@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { AgentRun, AgentStep } from "@/lib/api";
+import { resolveEvidenceStatus } from "@/lib/evidence-status";
 
 function stepLabel(step: AgentStep) {
   return step.agent_name
@@ -21,14 +22,6 @@ function statusClass(status: string) {
     return "bg-cyan-300/15 text-cyan-100";
   }
   return "bg-slate-800 text-slate-300";
-}
-
-function evidenceStatus(run: AgentRun | null) {
-  const step = run?.steps.find(
-    (item) => item.agent_name === "external_evidence" || item.agent_name === "stub_evidence",
-  );
-  const status = step?.output_json?.evidence_status;
-  return typeof status === "string" ? status : null;
 }
 
 function safeRunError(error: string | null) {
@@ -63,7 +56,7 @@ export function AgentRunTimeline({
   emptyLabel?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const evidence = evidenceStatus(run);
+  const evidence = resolveEvidenceStatus(run);
   const errorSummary = safeRunError(run?.error ?? null);
 
   if (!run) {

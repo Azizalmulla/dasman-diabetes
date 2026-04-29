@@ -115,7 +115,7 @@ export default function NoveltyRadarPage() {
           method: "POST",
           token,
           body: JSON.stringify({
-            mode: "novelty_radar",
+            mode: "novelty",
             creativity_level: strictnessLevel,
             prompt: idea,
           }),

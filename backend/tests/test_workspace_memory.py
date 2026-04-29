@@ -5,7 +5,9 @@ from dasman.memory.extractor import (
     _open_questions,
     _strongest_direction,
 )
+from dasman.memory.context_budgeter import ContextBudgeter
 from dasman.memory.workspace_context import resolve_followup_prompt
+from dasman.db.models.enums import AgentRunMode
 
 
 def test_resolve_followup_prompt_uses_workspace_memory_anchor() -> None:
@@ -34,6 +36,59 @@ def test_resolve_followup_prompt_uses_workspace_memory_anchor() -> None:
     assert "Resolved workspace reference" in resolved
     assert "Nocturnal CGM variability" in resolved
     assert "Turn it into a study design" in resolved
+
+
+def test_context_budgeter_keeps_followup_context_compact_and_source_linked() -> None:
+    context = {
+        "research_state": {
+            "has_memory": True,
+            "current_research_goal": "Find CGM signatures for early kidney risk.",
+            "active_hypotheses": [
+                {
+                    "short_title": "Nocturnal variability",
+                    "hypothesis": "Nocturnal CGM variability predicts early albuminuria.",
+                    "possible_mechanism": "Oxidative stress.",
+                    "supporting_source_ids": ["pubmed:1"],
+                }
+            ],
+            "strongest_direction": {
+                "direction": "Nocturnal CGM variability as an early DKD signal",
+                "recommended_first_study": "Retrospective CGM-UACR cohort study",
+            },
+            "evidence_map": {
+                "sources": [
+                    {
+                        "source_id": "pubmed:1",
+                        "source_type": "pubmed",
+                        "title": "CGM variability paper",
+                    }
+                ]
+            },
+            "open_questions": [{"question": "Is it independent of HbA1c?"}],
+            "next_steps": ["Assemble CGM and UACR data dictionary"],
+        },
+        "source_material": {
+            "recent_agent_runs": [
+                {
+                    "id": "run-1",
+                    "mode": "discovery_lab",
+                    "status": "succeeded",
+                    "original_user_prompt": "Generate a hypothesis",
+                }
+            ]
+        },
+    }
+
+    budgeted = ContextBudgeter(context).for_agent_prompt(
+        mode=AgentRunMode.NOVELTY_RADAR,
+        original_user_prompt="Check if this idea is novel.",
+        resolved_prompt="Check if this idea is novel.",
+    )
+
+    assert len(budgeted.prompt) <= budgeted.budget_chars
+    assert "pubmed:1" in budgeted.prompt
+    assert "discovery_lab" not in budgeted.prompt
+    assert '"mode":"discovery"' in budgeted.prompt
 
 
 def test_resolve_followup_prompt_leaves_standalone_prompt_unchanged() -> None:

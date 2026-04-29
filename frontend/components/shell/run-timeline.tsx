@@ -2,6 +2,7 @@
 
 import { Pill } from "@/components/ui";
 import type { AgentRun, AgentStep } from "@/lib/api";
+import { resolveEvidenceStatus } from "@/lib/evidence-status";
 
 function stepLabel(step: AgentStep) {
   return step.agent_name
@@ -14,14 +15,6 @@ function statusTone(status: string): "neutral" | "muted" | "success" | "danger" 
   if (status === "failed") return "danger";
   if (status === "running") return "neutral";
   return "muted";
-}
-
-function evidenceStatus(run: AgentRun) {
-  const step = run.steps.find(
-    (item) => item.agent_name === "external_evidence" || item.agent_name === "stub_evidence",
-  );
-  const status = step?.output_json?.evidence_status;
-  return typeof status === "string" ? status : null;
 }
 
 export function RunTimeline({
@@ -39,7 +32,7 @@ export function RunTimeline({
     );
   }
 
-  const evidence = evidenceStatus(run);
+  const evidence = resolveEvidenceStatus(run);
   const failed = run.status === "failed";
 
   return (

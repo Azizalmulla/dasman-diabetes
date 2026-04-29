@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.db.models.agent import AgentRun
 from dasman.db.models.workspace import WorkspaceResearchState
+from dasman.evidence.status import resolve_evidence_status
 
 
 async def update_memory_from_discovery_lab(
@@ -177,7 +178,7 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
         if isinstance(source, dict) and source.get("source_type") == "open_targets"
     ][:10]
     return {
-        "evidence_status": _text(output.get("evidence_status")),
+        "evidence_status": resolve_evidence_status(output=output),
         "supporting_claims": [
             {
                 "claim": _text(claim.get("claim")),
@@ -242,21 +243,7 @@ def _mechanisms(output: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
-    options = {}
-    if isinstance(agent_run.input_json, dict):
-        options = agent_run.input_json.get("options") or {}
     return {
-        "agent_runs": [
-            {
-                "id": str(agent_run.id),
-                "mode": agent_run.mode.value,
-                "status": agent_run.status.value,
-                "model_used": agent_run.model_used,
-            }
-        ],
-        "used_datasets": _string_list(options.get("dataset_ids") or options.get("dataset_id")),
-        "used_images": _string_list(options.get("image_ids") or options.get("image_id")),
-        "used_files": _string_list(options.get("file_ids") or options.get("file_id")),
         "generated_reports": [
             {
                 "agent_run_id": str(agent_run.id),
@@ -266,9 +253,6 @@ def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
         ]
         if output.get("report_title")
         else [],
-        "raw_dataset_rows_included": False,
-        "raw_image_bytes_included": False,
-        "source_count": len(output.get("sources_used") or []),
         "latest_outputs": [
             {
                 "agent_run_id": str(agent_run.id),
@@ -423,23 +407,6 @@ def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any
 def _merge_artifacts(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
     previous_map = previous if isinstance(previous, dict) else {}
     merged: dict[str, Any] = {
-        "agent_runs": _dedupe_dicts(
-            list(current.get("agent_runs") or []) + list(previous_map.get("agent_runs") or []),
-            key="id",
-            limit=12,
-        ),
-        "used_datasets": _dedupe_strings(
-            list(current.get("used_datasets") or []) + list(previous_map.get("used_datasets") or []),
-            limit=12,
-        ),
-        "used_images": _dedupe_strings(
-            list(current.get("used_images") or []) + list(previous_map.get("used_images") or []),
-            limit=12,
-        ),
-        "used_files": _dedupe_strings(
-            list(current.get("used_files") or []) + list(previous_map.get("used_files") or []),
-            limit=12,
-        ),
         "generated_reports": _dedupe_dicts(
             list(current.get("generated_reports") or [])
             + list(previous_map.get("generated_reports") or []),
@@ -452,8 +419,6 @@ def _merge_artifacts(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
             key="agent_run_id",
             limit=10,
         ),
-        "raw_dataset_rows_included": False,
-        "raw_image_bytes_included": False,
     }
     return merged
 

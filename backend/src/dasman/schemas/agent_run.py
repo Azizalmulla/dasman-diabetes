@@ -2,9 +2,10 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from dasman.db.models.enums import AgentRunMode, CreativityLevel
+from dasman.workflows import normalize_workflow_id
 
 
 class AgentRunCreateRequest(BaseModel):
@@ -14,6 +15,11 @@ class AgentRunCreateRequest(BaseModel):
     creativity_level: CreativityLevel = CreativityLevel.BALANCED
     prompt: str = Field(min_length=1, max_length=20000)
     options: dict = Field(default_factory=dict)
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def normalize_mode(cls, value: object) -> object:
+        return normalize_workflow_id(value)
 
 
 class ToolCallOut(BaseModel):
