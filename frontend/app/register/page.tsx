@@ -1,9 +1,11 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { AuthTokens, apiRequest, saveAuth } from "@/lib/api";
+import { Alert, Button, Input, Label } from "@/components/ui";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -39,67 +41,79 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-16 text-slate-50">
-      <section className="mx-auto max-w-md rounded-2xl border border-slate-800 bg-slate-900/70 p-8">
-        <p className="text-sm uppercase tracking-[0.25em] text-cyan-300">Phase 1A</p>
-        <h1 className="mt-3 text-3xl font-semibold">Create account</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          The first registered user becomes Admin and creates the first organization.
-        </p>
+    <main className="flex min-h-screen items-center justify-center bg-surface px-6 py-16">
+      <section className="w-full max-w-sm">
+        <div className="mb-8">
+          <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Diabetes AI Scientist Workstation
+          </p>
+          <h1 className="mt-3 text-2xl font-semibold text-text">Create account</h1>
+          <p className="mt-2 text-sm text-text-secondary">
+            The first registered user becomes Admin and creates the first organization.
+          </p>
+        </div>
 
-        <form className="mt-8 space-y-4" onSubmit={onSubmit}>
-          <label className="block text-sm">
-            Name
-            <input
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <div className="space-y-1.5">
+            <Label htmlFor="name">Name</Label>
+            <Input
+              id="name"
+              autoComplete="name"
               value={displayName}
               onChange={(event) => setDisplayName(event.target.value)}
               required
             />
-          </label>
-          <label className="block text-sm">
-            Email
-            <input
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="email">Email</Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              type="email"
               required
             />
-          </label>
-          <label className="block text-sm">
-            Organization name
-            <input
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="organization">Organization</Label>
+            <Input
+              id="organization"
+              autoComplete="organization"
               value={organizationName}
               onChange={(event) => setOrganizationName(event.target.value)}
               placeholder="Optional for the first organization"
             />
-          </label>
-          <label className="block text-sm">
-            Password
-            <input
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              minLength={12}
-              type="password"
               required
             />
-          </label>
-          {error ? <p className="text-sm text-red-300">{error}</p> : null}
-          <button
-            className="w-full rounded-lg bg-cyan-300 px-4 py-2 font-medium text-slate-950 disabled:opacity-60"
-            disabled={loading}
-            type="submit"
-          >
-            {loading ? "Creating account..." : "Create account"}
-          </button>
+            <p className="text-xs text-text-muted">Minimum 12 characters.</p>
+          </div>
+          {error ? (
+            <Alert tone="danger" role="alert" title="Registration failed">
+              {error}
+            </Alert>
+          ) : null}
+          <Button className="w-full" disabled={loading} type="submit">
+            {loading ? "Creating account…" : "Create account"}
+          </Button>
         </form>
 
-        <a className="mt-6 block text-sm text-cyan-200" href="/login">
-          Already have an account? Sign in
-        </a>
+        <p className="mt-6 text-sm text-text-secondary">
+          Already have an account?{" "}
+          <Link className="text-text underline underline-offset-4" href="/login">
+            Sign in
+          </Link>
+        </p>
       </section>
     </main>
   );
