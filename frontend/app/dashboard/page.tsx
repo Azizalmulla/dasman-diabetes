@@ -1,8 +1,17 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  Label,
+  Skeleton,
+} from "@/components/ui";
 import {
   AuthUser,
   Workspace,
@@ -12,33 +21,29 @@ import {
   getRefreshToken,
 } from "@/lib/api";
 
-const workspaceTypes = [
+const workspaceTypes: Array<{ value: Workspace["type"]; label: string }> = [
   { value: "research", label: "Research" },
   { value: "literature", label: "Literature" },
   { value: "dataset", label: "Dataset" },
   { value: "imaging", label: "Imaging" },
   { value: "report", label: "Report" },
-] as const;
+];
 
 function canCreateWorkspace(user: AuthUser | null) {
   return Boolean(user?.roles.some((role) => ["Admin", "Researcher", "Clinician"].includes(role)));
-}
-
-function visibilityLabel(visibility: Workspace["visibility"]) {
-  return visibility === "organization" ? "Organization label (access later)" : "Private";
 }
 
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [workspaceType, setWorkspaceType] = useState<Workspace["type"]>("research");
-  const [workspaceVisibility, setWorkspaceVisibility] =
-    useState<Workspace["visibility"]>("private");
+  const [name, setName] = useState("");
+  const [type, setType] = useState<Workspace["type"]>("research");
+  const [visibility, setVisibility] = useState<Workspace["visibility"]>("private");
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     const token = getAccessToken();
@@ -46,14 +51,13 @@ export default function DashboardPage() {
       router.replace("/login");
       return;
     }
-
     Promise.all([
       apiRequest<{ user: AuthUser }>("/api/auth/me", { token }),
       apiRequest<{ workspaces: Workspace[] }>("/api/workspaces", { token }),
     ])
-      .then(([meResponse, workspaceResponse]) => {
-        setUser(meResponse.user);
-        setWorkspaces(workspaceResponse.workspaces);
+      .then(([me, list]) => {
+        setUser(me.user);
+        setWorkspaces(list.workspaces);
       })
       .catch(() => {
         clearAuth();
@@ -83,24 +87,15 @@ export default function DashboardPage() {
       router.replace("/login");
       return;
     }
-
     setCreating(true);
     setError(null);
     try {
       const response = await apiRequest<{ workspace: Workspace }>("/api/workspaces", {
         method: "POST",
         token,
-        body: JSON.stringify({
-          name: workspaceName,
-          type: workspaceType,
-          visibility: workspaceVisibility,
-          settings_json: {},
-        }),
+        body: JSON.stringify({ name, type, visibility, settings_json: {} }),
       });
-      setWorkspaces((current) => [response.workspace, ...current]);
-      setWorkspaceName("");
-      setWorkspaceType("research");
-      setWorkspaceVisibility("private");
+      router.push(`/workspaces/${response.workspace.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create workspace");
     } finally {
@@ -108,113 +103,143 @@ export default function DashboardPage() {
     }
   }
 
-  if (loading) {
-    return <main className="min-h-screen bg-slate-950 p-8 text-slate-50">Loading...</main>;
-  }
-
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-50">
-      <section className="mx-auto max-w-5xl">
-        <div className="flex items-start justify-between gap-6">
+    <main className="min-h-screen bg-canvas px-6 py-12">
+      <section className="mx-auto w-full max-w-3xl">
+        <header className="flex items-start justify-between gap-6">
           <div>
-            <p className="text-sm uppercase tracking-[0.25em] text-cyan-300">Protected</p>
-            <h1 className="mt-3 text-4xl font-semibold">Research Dashboard</h1>
-            <p className="mt-3 text-slate-400">Create and open research workspaces.</p>
+            <p className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Diabetes AI Scientist Workstation
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold text-text">Workspaces</h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Open an existing workspace, or create a new one to start a research conversation.
+            </p>
           </div>
-          <button className="rounded-lg border border-slate-700 px-4 py-2" onClick={logout}>
-            Logout
-          </button>
+          <Button variant="secondary" onClick={logout}>
+            Sign out
+          </Button>
+        </header>
+
+        <div className="mt-8 flex items-center justify-between">
+          <p className="text-sm text-text-secondary">
+            {loading
+              ? "Loading…"
+              : `${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`}
+          </p>
+          {canCreateWorkspace(user) ? (
+            <Button onClick={() => setShowCreate((value) => !value)}>
+              {showCreate ? "Cancel" : "New workspace"}
+            </Button>
+          ) : null}
         </div>
 
-        {user ? (
-          <div className="mt-10 rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-            <h2 className="text-xl font-medium">{user.display_name}</h2>
-            <p className="mt-2 text-slate-400">{user.email}</p>
-            <p className="mt-2 text-slate-400">
-              Organization: {user.organization?.name ?? "None assigned"}
-            </p>
-            <p className="mt-2 text-slate-400">Roles: {user.roles.join(", ")}</p>
-          </div>
-        ) : null}
-
-        {canCreateWorkspace(user) ? (
+        {showCreate && canCreateWorkspace(user) ? (
           <form
-            className="mt-8 grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 md:grid-cols-[1fr_180px_180px_auto]"
             onSubmit={createWorkspace}
+            className="mt-4 rounded-md border border-line bg-card p-4"
           >
-            <input
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-              value={workspaceName}
-              onChange={(event) => setWorkspaceName(event.target.value)}
-              placeholder="New workspace name"
-              required
-            />
-            <select
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-              value={workspaceType}
-              onChange={(event) => setWorkspaceType(event.target.value as Workspace["type"])}
-            >
-              {workspaceTypes.map((type) => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
-              value={workspaceVisibility}
-              onChange={(event) =>
-                setWorkspaceVisibility(event.target.value as Workspace["visibility"])
-              }
-            >
-              <option value="private">Private</option>
-              <option value="organization">Organization label (access later)</option>
-            </select>
-            <button
-              className="rounded-lg bg-cyan-300 px-4 py-2 font-medium text-slate-950 disabled:opacity-60"
-              disabled={creating}
-              type="submit"
-            >
-              {creating ? "Creating..." : "Create"}
-            </button>
-            {error ? <p className="text-sm text-red-300 md:col-span-4">{error}</p> : null}
-          </form>
-        ) : (
-          <p className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-slate-400">
-            Viewer accounts are read-only and cannot create workspaces.
-          </p>
-        )}
-
-        <section className="mt-8 grid gap-4 md:grid-cols-2">
-          {workspaces.map((workspace) => (
-            <article
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6"
-              key={workspace.id}
-            >
-              <div className="flex flex-wrap gap-2 text-xs uppercase tracking-[0.18em]">
-                <span className="rounded-full bg-cyan-300/10 px-3 py-1 text-cyan-200">
-                  {workspace.type}
-                </span>
-                <span className="rounded-full bg-slate-800 px-3 py-1 text-slate-300">
-                  {workspace.status}
-                </span>
-                <span className="rounded-full bg-slate-800 px-3 py-1 text-slate-300">
-                  {visibilityLabel(workspace.visibility)}
-                </span>
+            <div className="grid gap-3 md:grid-cols-[1fr_160px_180px]">
+              <div className="space-y-1.5">
+                <Label htmlFor="workspace-name">Name</Label>
+                <Input
+                  id="workspace-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="e.g. Type 2 diabetes — Kuwait cohort"
+                  required
+                />
               </div>
-              <h2 className="mt-4 text-2xl font-semibold">{workspace.name}</h2>
-              <a className="mt-6 inline-block text-cyan-200" href={`/workspaces/${workspace.id}`}>
-                Open workspace
-              </a>
-            </article>
-          ))}
-        </section>
-
-        {!workspaces.length ? (
-          <p className="mt-8 rounded-2xl border border-dashed border-slate-700 p-8 text-slate-400">
-            No active workspaces yet.
-          </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="workspace-type">Type</Label>
+                <select
+                  id="workspace-type"
+                  value={type}
+                  onChange={(event) => setType(event.target.value as Workspace["type"])}
+                  className="h-9 w-full rounded-md border border-line bg-card px-3 text-sm text-text"
+                >
+                  {workspaceTypes.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="workspace-visibility">Visibility</Label>
+                <select
+                  id="workspace-visibility"
+                  value={visibility}
+                  onChange={(event) =>
+                    setVisibility(event.target.value as Workspace["visibility"])
+                  }
+                  className="h-9 w-full rounded-md border border-line bg-card px-3 text-sm text-text"
+                >
+                  <option value="private">Private</option>
+                  <option value="organization">Organization</option>
+                </select>
+              </div>
+            </div>
+            {error ? (
+              <Alert tone="danger" role="alert" title="Could not create workspace" className="mt-3">
+                {error}
+              </Alert>
+            ) : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => setShowCreate(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating}>
+                {creating ? "Creating…" : "Create workspace"}
+              </Button>
+            </div>
+          </form>
         ) : null}
+
+        <div className="mt-6">
+          {loading ? (
+            <ul className="divide-y divide-divider rounded-md border border-line bg-card">
+              {[0, 1, 2].map((i) => (
+                <li key={i} className="px-4 py-3">
+                  <Skeleton className="h-4 w-48" />
+                  <Skeleton className="mt-2 h-3 w-32" />
+                </li>
+              ))}
+            </ul>
+          ) : workspaces.length === 0 ? (
+            <Empty
+              title="No workspaces yet"
+              description={
+                canCreateWorkspace(user)
+                  ? "Create your first workspace to start."
+                  : "Ask an admin or researcher in your organization to create one."
+              }
+            />
+          ) : (
+            <ul className="divide-y divide-divider rounded-md border border-line bg-card">
+              {workspaces.map((workspace) => (
+                <li key={workspace.id}>
+                  <Link
+                    href={`/workspaces/${workspace.id}`}
+                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-surface-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-text">{workspace.name}</p>
+                      <p className="mt-0.5 truncate text-xs text-text-muted">
+                        {workspace.type} · {workspace.visibility} · {workspace.status}
+                      </p>
+                    </div>
+                    <span aria-hidden="true" className="text-text-muted">›</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
     </main>
   );
