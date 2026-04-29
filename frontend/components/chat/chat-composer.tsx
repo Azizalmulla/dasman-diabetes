@@ -7,8 +7,6 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { Button } from "@/components/ui";
-
 import { ToolPicker } from "./tool-picker";
 
 export function ChatComposer({
@@ -60,9 +58,14 @@ export function ChatComposer({
               <span className="hidden text-xs text-text-muted sm:inline">
                 ⌘ + Enter to send
               </span>
-              <Button type="submit" size="sm" disabled={disabled || !value.trim()}>
-                {disabled ? "Running…" : "Send"}
-              </Button>
+              <button
+                type="submit"
+                disabled={disabled || !value.trim()}
+                className="flex size-8 items-center justify-center rounded-full border border-line bg-card text-lg leading-none text-text transition-colors hover:border-text hover:bg-surface-2 disabled:cursor-not-allowed disabled:border-divider disabled:text-text-muted disabled:opacity-50"
+                aria-label={disabled ? "Running" : "Send message"}
+              >
+                {disabled ? "·" : "↑"}
+              </button>
             </div>
           </div>
         </div>

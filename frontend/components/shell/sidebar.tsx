@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { AccountMenu } from "./account-menu";
 import { RecentChats } from "./recent-chats";
 import { SidebarItem, SidebarSection } from "./sidebar-section";
-import { ToolList } from "./tool-list";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 
 export function Sidebar({ workspaceId }: { workspaceId?: string }) {
@@ -27,8 +26,6 @@ export function Sidebar({ workspaceId }: { workspaceId?: string }) {
           New research chat
         </SidebarItem>
       </SidebarSection>
-
-      {workspaceId ? <ToolList workspaceId={workspaceId} /> : null}
 
       <div className="flex-1 overflow-y-auto">
         <RecentChats />
