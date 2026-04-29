@@ -7,9 +7,14 @@ import { Alert, Skeleton } from "@/components/ui";
 import { useShell } from "@/components/shell";
 import {
   AgentRun,
+  ChatAttachment,
+  DatasetRecord,
+  ImageRecord,
   IntentClassifyResponse,
   Message,
+  WorkspaceFile,
   apiRequest,
+  apiUpload,
   clearAuth,
   getAccessToken,
   streamAgentRun,
@@ -50,6 +55,8 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     activeTool,
     setActiveTool,
     setLatestRun,
+    nextAttachment,
+    setNextAttachment,
     setStreamEvents,
     setRightPanelTab,
   } = useShell();
@@ -60,6 +67,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const [pendingAssistantLabel, setPendingAssistantLabel] = useState<string | null>(null);
   const [localTurns, setLocalTurns] = useState<LocalTurn[]>([]);
   const [runError, setRunError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const loadMessages = useCallback(async () => {
@@ -130,6 +138,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       const label = MODE_LABEL[routing.suggested_run.mode] ?? "workflow";
       setPendingAssistantLabel(`Running ${label}…`);
       await runAgentWorkflow({ token, suggestedRun: routing.suggested_run });
+      setNextAttachment(null);
     } catch (err) {
       setRunError(
         err instanceof Error ? err.message : "Could not route or start the workflow",
@@ -143,6 +152,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   }
 
   async function routeIntent({ prompt, token }: { prompt: string; token: string }) {
+    const attached = attachmentPayload(nextAttachment);
     if (activeTool !== "auto") {
       const mode = TOOL_TO_MODE[activeTool];
       return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
@@ -152,15 +162,34 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
           workspace_id: workspaceId,
           prompt,
           forced_tool: mode,
-          attached: {},
+          attached,
         }),
       });
     }
     return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
       method: "POST",
       token,
-      body: JSON.stringify({ workspace_id: workspaceId, prompt, attached: {} }),
+      body: JSON.stringify({ workspace_id: workspaceId, prompt, attached }),
     });
+  }
+
+  async function handleAttach(file: File) {
+    const token = getAccessToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setUploading(true);
+    setRunError(null);
+    try {
+      const attachment = await uploadAttachment({ file, token, workspaceId });
+      setNextAttachment(attachment);
+      setRightPanelTab("files");
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : "Could not attach file");
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function runAgentWorkflow({
@@ -240,10 +269,86 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       </div>
       <ChatComposer
         disabled={running}
+        attachment={nextAttachment}
+        uploading={uploading}
+        onAttach={handleAttach}
+        onRemoveAttachment={() => setNextAttachment(null)}
         onSubmit={handleSubmit}
       />
     </div>
   );
+}
+
+async function uploadAttachment({
+  file,
+  token,
+  workspaceId,
+}: {
+  file: File;
+  token: string;
+  workspaceId: string;
+}): Promise<ChatAttachment> {
+  const name = file.name || "attachment";
+  const lower = name.toLowerCase();
+  if (file.type.startsWith("image/") || /\.(png|jpe?g)$/.test(lower)) {
+    const response = await apiUpload<{ image: ImageRecord }>(
+      `/api/workspaces/${workspaceId}/images/upload`,
+      file,
+      { token },
+    );
+    return {
+      kind: "image",
+      label: response.image.file?.filename ?? name,
+      file_id: response.image.file_id,
+      image_id: response.image.id,
+    };
+  }
+  if (
+    file.type === "text/csv" ||
+    /\.(csv|xlsx?|xls)$/.test(lower) ||
+    file.type.includes("spreadsheet")
+  ) {
+    const response = await apiUpload<{ dataset: DatasetRecord }>(
+      `/api/workspaces/${workspaceId}/datasets/upload`,
+      file,
+      { token },
+    );
+    await apiRequest(`/api/datasets/${response.dataset.id}/profile`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
+    return {
+      kind: "dataset",
+      label: response.dataset.file?.filename ?? name,
+      file_id: response.dataset.file_id,
+      dataset_id: response.dataset.id,
+    };
+  }
+  if (file.type === "application/pdf" || lower.endsWith(".pdf")) {
+    const response = await apiUpload<{ file: WorkspaceFile }>(
+      `/api/workspaces/${workspaceId}/files/upload`,
+      file,
+      { token },
+    );
+    return {
+      kind: "pdf",
+      label: name,
+      file_id: response.file.id,
+    };
+  }
+  throw new Error("Unsupported attachment type. Use PNG/JPEG, CSV/Excel, or PDF.");
+}
+
+function attachmentPayload(attachment: ChatAttachment | null) {
+  if (!attachment) {
+    return {};
+  }
+  return {
+    dataset_id: attachment.dataset_id ?? null,
+    image_id: attachment.image_id ?? null,
+    file_id: attachment.file_id,
+  };
 }
 
 function ChatLoading() {

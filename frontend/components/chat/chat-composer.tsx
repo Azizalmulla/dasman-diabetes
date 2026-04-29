@@ -1,22 +1,34 @@
 "use client";
 
 import {
+  useId,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
 
+import type { ChatAttachment } from "@/lib/api";
+
 import { ToolPicker } from "./tool-picker";
 
 export function ChatComposer({
   disabled,
+  attachment,
+  uploading,
+  onAttach,
+  onRemoveAttachment,
   onSubmit,
 }: {
   disabled?: boolean;
+  attachment?: ChatAttachment | null;
+  uploading?: boolean;
+  onAttach: (file: File) => void;
+  onRemoveAttachment: () => void;
   onSubmit: (prompt: string) => void;
 }) {
   const [value, setValue] = useState("");
+  const inputId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function submit() {
@@ -42,6 +54,20 @@ export function ChatComposer({
     <form onSubmit={handleSubmit} className="border-t border-line bg-canvas px-4 py-3">
       <div className="mx-auto max-w-3xl">
         <div className="rounded-lg border border-line bg-card focus-within:border-text">
+          {attachment ? (
+            <div className="flex items-center justify-between gap-2 border-b border-divider px-3 py-2">
+              <span className="truncate rounded-sm border border-line bg-surface px-2 py-1 text-xs text-text-secondary">
+                {attachment.kind}: {attachment.label}
+              </span>
+              <button
+                type="button"
+                onClick={onRemoveAttachment}
+                className="text-xs text-text-muted hover:text-text"
+              >
+                Remove
+              </button>
+            </div>
+          ) : null}
           <textarea
             ref={textareaRef}
             value={value}
@@ -53,7 +79,30 @@ export function ChatComposer({
             disabled={disabled}
           />
           <div className="flex items-center justify-between gap-2 border-t border-divider px-2 py-1.5">
-            <ToolPicker />
+            <div className="flex items-center gap-2">
+              <ToolPicker />
+              <input
+                id={inputId}
+                type="file"
+                accept=".csv,.xls,.xlsx,.png,.jpg,.jpeg,.pdf,text/csv,application/pdf,image/png,image/jpeg,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="sr-only"
+                disabled={disabled || uploading}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) {
+                    onAttach(file);
+                  }
+                }}
+              />
+              <label
+                htmlFor={inputId}
+                className="cursor-pointer rounded-md border border-line bg-card px-2 py-1 text-xs text-text hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
+                aria-disabled={disabled || uploading}
+              >
+                {uploading ? "Uploading…" : "Attach"}
+              </label>
+            </div>
             <div className="flex items-center gap-2">
               <span className="hidden text-xs text-text-muted sm:inline">
                 ⌘ + Enter to send

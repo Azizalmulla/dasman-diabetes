@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from dasman.api.routers.agent_runs import router as agent_runs_router
 from dasman.api.routers.auth import router as auth_router
 from dasman.api.routers.datasets import router as datasets_router
+from dasman.api.routers.files import router as files_router
 from dasman.api.routers.images import router as images_router
 from dasman.api.routers.intent import router as intent_router
 from dasman.api.routers.messages import router as messages_router
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(intent_router, prefix="/api")
     app.include_router(datasets_router, prefix="/api")
     app.include_router(images_router, prefix="/api")
+    app.include_router(files_router, prefix="/api")
 
     @app.exception_handler(RequestValidationError)
     async def _safe_validation_handler(

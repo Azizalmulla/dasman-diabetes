@@ -28,6 +28,7 @@ class IntentAttachmentContext(BaseModel):
 
     dataset_id: UUID | None = None
     image_id: UUID | None = None
+    file_id: UUID | None = None
 
 
 class IntentClassifyRequest(BaseModel):

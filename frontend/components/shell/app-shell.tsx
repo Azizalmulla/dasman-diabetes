@@ -24,6 +24,7 @@ export function AppShell({
         <main className="flex h-screen flex-1 flex-col overflow-hidden">{children}</main>
         {showRightPanel ? (
           <RightPanel
+            workspaceId={workspaceId}
             collapsed={rightCollapsed}
             onToggle={() => setRightCollapsed((value) => !value)}
           />

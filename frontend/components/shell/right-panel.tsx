@@ -2,6 +2,7 @@
 
 import { cn } from "@/lib/cn";
 
+import { FilesPanel } from "./files-panel";
 import { RunTimeline } from "./run-timeline";
 import { useShell, type RightPanelTabId } from "./shell-context";
 import { SourcesList } from "./sources-list";
@@ -14,9 +15,11 @@ const TABS: Array<{ id: RightPanelTabId; label: string }> = [
 ];
 
 export function RightPanel({
+  workspaceId,
   collapsed,
   onToggle,
 }: {
+  workspaceId?: string;
   collapsed?: boolean;
   onToggle?: () => void;
 }) {
@@ -79,9 +82,7 @@ export function RightPanel({
             Hypotheses, study designs, and reports generated in this workspace will appear here.
           </p>
         ) : (
-          <p className="text-sm text-text-secondary">
-            Datasets and images uploaded to this workspace will appear here.
-          </p>
+          <FilesPanel workspaceId={workspaceId} />
         )}
       </div>
     </aside>

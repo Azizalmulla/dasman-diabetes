@@ -97,6 +97,17 @@ async def _response_for_router(
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
+    if payload.attached.file_id and not payload.attached.dataset_id and not payload.attached.image_id:
+        await _ensure_file_in_workspace(
+            db, workspace_id=workspace.id, file_id=payload.attached.file_id
+        )
+        return _clarification_response(
+            question="PDF reading is not enabled yet. The file is stored in this workspace, but I cannot summarize or analyze PDFs in chat yet.",
+            rationale="A storage-only PDF/research file was attached.",
+            router_model=None,
+            missing_inputs=["pdf_ingestion"],
+        )
+
     try:
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
@@ -134,6 +145,16 @@ async def _response_for_forced_tool(
         arguments["dataset_id"] = str(payload.attached.dataset_id)
     if payload.attached.image_id:
         arguments["image_id"] = str(payload.attached.image_id)
+    if payload.attached.file_id and not payload.attached.dataset_id and not payload.attached.image_id:
+        await _ensure_file_in_workspace(
+            db, workspace_id=workspace.id, file_id=payload.attached.file_id
+        )
+        return _clarification_response(
+            question="PDF reading is not enabled yet. The file is stored in this workspace, but I cannot summarize or analyze PDFs in chat yet.",
+            rationale="A storage-only PDF/research file was attached.",
+            router_model=None,
+            missing_inputs=["pdf_ingestion"],
+        )
     return await _validated_response(
         db,
         workspace=workspace,
@@ -388,6 +409,12 @@ async def _ensure_image_in_workspace(db: AsyncSession, *, workspace_id: UUID, im
     row = result.one_or_none()
     if row is None or row[1].workspace_id != workspace_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+
+async def _ensure_file_in_workspace(db: AsyncSession, *, workspace_id: UUID, file_id: UUID) -> None:
+    file_record = await db.get(File, file_id)
+    if file_record is None or file_record.workspace_id != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
 
 def _uuid_or_none(value: object) -> UUID | None:

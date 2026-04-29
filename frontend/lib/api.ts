@@ -545,6 +545,25 @@ export type IntentClassifyResponse = {
   router_model: string | null;
 };
 
+export type WorkspaceFile = {
+  id: string;
+  workspace_id: string;
+  kind: "research_file" | "dataset" | "image" | "report_asset" | "other";
+  filename: string | null;
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+};
+
+export type ChatAttachment = {
+  kind: "dataset" | "image" | "pdf";
+  label: string;
+  file_id: string;
+  dataset_id?: string;
+  image_id?: string;
+};
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const DEFAULT_ERROR_MESSAGE = "Request failed. Please try again.";
 
@@ -602,6 +621,29 @@ export async function apiRequest<T>(
     throw new Error(safeErrorMessage(data));
   }
 
+  return data as T;
+}
+
+export async function apiUpload<T>(
+  path: string,
+  file: File,
+  options: { token?: string } = {},
+): Promise<T> {
+  const body = new FormData();
+  body.set("upload", file);
+  const headers = new Headers();
+  if (options.token) {
+    headers.set("authorization", `Bearer ${options.token}`);
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers,
+    body,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(safeErrorMessage(data));
+  }
   return data as T;
 }
 
