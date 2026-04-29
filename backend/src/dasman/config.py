@@ -40,6 +40,16 @@ class Settings(BaseSettings):
     openai_model_safety: str = "gpt-5.5"
     openai_model_vision: str = "gpt-5.5"
     openai_base_url: str = "https://api.openai.com/v1"
+    openai_timeout_router_seconds: float = 45.0
+    openai_timeout_main_seconds: float = 300.0
+    openai_timeout_critic_seconds: float = 180.0
+    openai_timeout_safety_seconds: float = 180.0
+    openai_timeout_vision_seconds: float = 300.0
+    openai_reasoning_effort_router: str = "low"
+    openai_reasoning_effort_main: str = "medium"
+    openai_reasoning_effort_critic: str = "medium"
+    openai_reasoning_effort_safety: str = "low"
+    openai_reasoning_effort_vision: str = "medium"
     prompt_registry_path: str = "/docs/prompts"
 
     enable_real_evidence_tools: bool = False
@@ -109,6 +119,24 @@ class Settings(BaseSettings):
             raise RuntimeError("DATASET_MAX_UPLOAD_BYTES must be greater than zero")
         if self.image_max_upload_bytes <= 0:
             raise RuntimeError("IMAGE_MAX_UPLOAD_BYTES must be greater than zero")
+        for name, value in {
+            "OPENAI_TIMEOUT_ROUTER_SECONDS": self.openai_timeout_router_seconds,
+            "OPENAI_TIMEOUT_MAIN_SECONDS": self.openai_timeout_main_seconds,
+            "OPENAI_TIMEOUT_CRITIC_SECONDS": self.openai_timeout_critic_seconds,
+            "OPENAI_TIMEOUT_SAFETY_SECONDS": self.openai_timeout_safety_seconds,
+            "OPENAI_TIMEOUT_VISION_SECONDS": self.openai_timeout_vision_seconds,
+        }.items():
+            if value <= 0:
+                raise RuntimeError(f"{name} must be greater than zero")
+        for name, value in {
+            "OPENAI_REASONING_EFFORT_ROUTER": self.openai_reasoning_effort_router,
+            "OPENAI_REASONING_EFFORT_MAIN": self.openai_reasoning_effort_main,
+            "OPENAI_REASONING_EFFORT_CRITIC": self.openai_reasoning_effort_critic,
+            "OPENAI_REASONING_EFFORT_SAFETY": self.openai_reasoning_effort_safety,
+            "OPENAI_REASONING_EFFORT_VISION": self.openai_reasoning_effort_vision,
+        }.items():
+            if value not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+                raise RuntimeError(f"{name} is not a supported reasoning effort")
         if self.external_evidence_total_source_cap < 0:
             raise RuntimeError("EXTERNAL_EVIDENCE_TOTAL_SOURCE_CAP must not be negative")
         if self.max_agent_prompt_chars <= 0:

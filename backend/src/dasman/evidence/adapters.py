@@ -14,6 +14,9 @@ from dasman.evidence.cache import SimpleTTLCache
 from dasman.evidence.schema import EvidenceToolResult, ExternalEvidenceItem, SourceType
 
 HTTPTransportFactory = Callable[[], httpx.AsyncBaseTransport | None]
+SEMANTIC_SCHOLAR_MIN_INTERVAL_SECONDS = 1.1
+_SEMANTIC_SCHOLAR_RATE_LIMIT_LOCK = asyncio.Lock()
+_SEMANTIC_SCHOLAR_LAST_REQUEST_AT = 0.0
 
 
 class EvidenceToolError(Exception):
@@ -200,6 +203,7 @@ class SemanticScholarAdapter(BaseHTTPAdapter):
         if cached is not None:
             return cached
 
+        await _wait_for_semantic_scholar_rate_limit()
         data = await self._get_json(
             self.search_url,
             params={
@@ -239,6 +243,15 @@ class SemanticScholarAdapter(BaseHTTPAdapter):
         if not self.api_key:
             return {}
         return {"x-api-key": self.api_key}
+
+
+async def _wait_for_semantic_scholar_rate_limit() -> None:
+    global _SEMANTIC_SCHOLAR_LAST_REQUEST_AT
+    async with _SEMANTIC_SCHOLAR_RATE_LIMIT_LOCK:
+        elapsed = time.monotonic() - _SEMANTIC_SCHOLAR_LAST_REQUEST_AT
+        if elapsed < SEMANTIC_SCHOLAR_MIN_INTERVAL_SECONDS:
+            await asyncio.sleep(SEMANTIC_SCHOLAR_MIN_INTERVAL_SECONDS - elapsed)
+        _SEMANTIC_SCHOLAR_LAST_REQUEST_AT = time.monotonic()
 
 
 class ClinicalTrialsAdapter(BaseHTTPAdapter):

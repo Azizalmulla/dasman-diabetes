@@ -5,6 +5,8 @@ import httpx
 from dasman.config import Settings
 from dasman.llm.provider import LLMCompletion, LLMConfigurationError, LLMMessage, LLMProviderError
 
+READ_TIMEOUT_RETRY_ATTEMPTS = 1
+
 
 class OpenAIProvider:
     def __init__(self, settings: Settings) -> None:
@@ -54,35 +56,17 @@ class OpenAIProvider:
         if response_format == "json":
             payload["response_format"] = {"type": "json_object"}
 
-        try:
-            async with httpx.AsyncClient(timeout=60) as client:
-                response = await client.post(
-                    f"{self.settings.openai_base_url.rstrip('/')}/chat/completions",
-                    headers={
-                        "authorization": f"Bearer {self.settings.openai_api_key}",
-                        "content-type": "application/json",
-                    },
-                    json=payload,
-                )
-        except httpx.HTTPError as exc:
-            raise LLMProviderError(
-                f"OpenAI provider request failed (transport error: {type(exc).__name__})"
-            ) from exc
-
-        if response.status_code == 401:
-            raise LLMConfigurationError(
-                "OpenAI provider rejected the API key. Verify OPENAI_API_KEY in .env."
-            )
-        if response.status_code == 404 or response.status_code == 400:
-            raise LLMConfigurationError(
-                f"OpenAI provider rejected the configured model '{model}'. "
-                "Set OPENAI_MODEL_MAIN/ROUTER/CRITIC/SAFETY in .env to a model "
-                "available to your OpenAI account."
-            )
-        if response.status_code >= 400:
-            raise LLMProviderError(
-                f"OpenAI provider returned HTTP {response.status_code}"
-            )
+        response = await self._post_openai(
+            endpoint="chat/completions",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI provider",
+            config_hint=(
+                "Set OPENAI_MODEL_MAIN/ROUTER/CRITIC/SAFETY in .env to a "
+                "Chat Completions model available to your OpenAI account."
+            ),
+            timeout_seconds=self._timeout_for_model(model),
+        )
 
         data = response.json()
         usage = data.get("usage", {})
@@ -110,10 +94,10 @@ class OpenAIProvider:
             "input": [
                 {"role": message.role, "content": message.content} for message in messages
             ],
-            "reasoning": {"effort": "medium"},
+            "reasoning": {"effort": self._reasoning_effort_for_model(model)},
         }
         if response_format == "json":
-            payload["text"] = {"format": {"type": "json_object"}}
+            payload["text"] = {"format": _responses_json_object_format()}
 
         response = await self._post_openai(
             endpoint="responses",
@@ -124,6 +108,7 @@ class OpenAIProvider:
                 "Set OPENAI_MODEL_MAIN/ROUTER/CRITIC/SAFETY in .env to a "
                 "Responses API model available to your OpenAI account."
             ),
+            timeout_seconds=self._timeout_for_model(model),
         )
 
         data = response.json()
@@ -138,6 +123,24 @@ class OpenAIProvider:
             output_tokens=int(usage.get("output_tokens") or 0),
         )
 
+    def _timeout_for_model(self, model: str) -> float:
+        if model == self.settings.openai_model_router:
+            return self.settings.openai_timeout_router_seconds
+        if model == self.settings.openai_model_critic:
+            return self.settings.openai_timeout_critic_seconds
+        if model == self.settings.openai_model_safety:
+            return self.settings.openai_timeout_safety_seconds
+        return self.settings.openai_timeout_main_seconds
+
+    def _reasoning_effort_for_model(self, model: str) -> str:
+        if model == self.settings.openai_model_router:
+            return self.settings.openai_reasoning_effort_router
+        if model == self.settings.openai_model_critic:
+            return self.settings.openai_reasoning_effort_critic
+        if model == self.settings.openai_model_safety:
+            return self.settings.openai_reasoning_effort_safety
+        return self.settings.openai_reasoning_effort_main
+
     async def _post_openai(
         self,
         *,
@@ -146,21 +149,30 @@ class OpenAIProvider:
         model: str,
         provider_label: str,
         config_hint: str,
+        timeout_seconds: float,
     ) -> httpx.Response:
-        try:
-            async with httpx.AsyncClient(timeout=90) as client:
-                response = await client.post(
-                    f"{self.settings.openai_base_url.rstrip('/')}/{endpoint}",
-                    headers={
-                        "authorization": f"Bearer {self.settings.openai_api_key}",
-                        "content-type": "application/json",
-                    },
-                    json=payload,
-                )
-        except httpx.HTTPError as exc:
-            raise LLMProviderError(
-                f"{provider_label} request failed (transport error: {type(exc).__name__})"
-            ) from exc
+        for attempt in range(READ_TIMEOUT_RETRY_ATTEMPTS + 1):
+            try:
+                async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                    response = await client.post(
+                        f"{self.settings.openai_base_url.rstrip('/')}/{endpoint}",
+                        headers={
+                            "authorization": f"Bearer {self.settings.openai_api_key}",
+                            "content-type": "application/json",
+                        },
+                        json=payload,
+                    )
+                break
+            except httpx.ReadTimeout as exc:
+                if attempt < READ_TIMEOUT_RETRY_ATTEMPTS:
+                    continue
+                raise LLMProviderError(
+                    f"{provider_label} request timed out while waiting for OpenAI."
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise LLMProviderError(
+                    f"{provider_label} request failed (transport error: {type(exc).__name__})"
+                ) from exc
 
         if response.status_code == 401:
             raise LLMConfigurationError(
@@ -179,6 +191,15 @@ class OpenAIProvider:
 def _uses_responses_api(model: str) -> bool:
     normalized = model.lower()
     return normalized.startswith("gpt-5")
+
+
+def _responses_json_object_format() -> dict:
+    return {
+        "type": "json_schema",
+        "name": "dasman_json_object",
+        "schema": {"type": "object", "additionalProperties": True},
+        "strict": False,
+    }
 
 
 def _response_output_text(data: dict) -> str:
