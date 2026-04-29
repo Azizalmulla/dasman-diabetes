@@ -53,7 +53,7 @@ from dasman.db.session import get_db_session
 from dasman.evidence.adapters import ExternalEvidenceToolset, build_default_evidence_toolset
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
-from dasman.memory.extractor import update_memory_from_discovery_lab
+from dasman.memory.extractor import update_memory_from_workflow
 from dasman.storage.local import local_path_from_storage_uri
 from dasman.vision.provider import VisionProvider
 from dasman.vision.registry import build_vision_provider
@@ -458,28 +458,28 @@ async def create_agent_run(
                 creativity_level=payload.creativity_level.value,
             )
             content_md = render_discovery_markdown(final_output)
-            await update_memory_from_discovery_lab(
-                db,
-                workspace_id=workspace_id,
-                agent_run=agent_run,
-                final_output=final_output,
-                original_user_prompt=original_user_prompt,
-                resolved_prompt=resolved_prompt,
-            )
-            await write_audit_log(
-                db,
-                action="workspace_research_state.update",
-                actor_kind="system",
-                actor_user_id=current_user.id,
-                entity_type="workspace",
-                entity_id=workspace_id,
-                metadata={
-                    "workspace_id": str(workspace_id),
-                    "agent_run_id": str(agent_run.id),
-                    "source_workflow": "discovery_lab",
-                },
-                request=request,
-            )
+        await update_memory_from_workflow(
+            db,
+            workspace_id=workspace_id,
+            agent_run=agent_run,
+            final_output=final_output,
+            original_user_prompt=original_user_prompt,
+            resolved_prompt=resolved_prompt,
+        )
+        await write_audit_log(
+            db,
+            action="workspace_research_state.update",
+            actor_kind="system",
+            actor_user_id=current_user.id,
+            entity_type="workspace",
+            entity_id=workspace_id,
+            metadata={
+                "workspace_id": str(workspace_id),
+                "agent_run_id": str(agent_run.id),
+                "source_workflow": payload.mode.value,
+            },
+            request=request,
+        )
         assistant_message = Message(
             workspace_id=workspace_id,
             author_id=None,

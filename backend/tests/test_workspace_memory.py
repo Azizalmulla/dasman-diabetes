@@ -1,4 +1,10 @@
-from dasman.memory.extractor import _active_hypotheses, _evidence_map, _strongest_direction
+from dasman.memory.extractor import (
+    _active_hypotheses,
+    _evidence_map,
+    _next_steps,
+    _open_questions,
+    _strongest_direction,
+)
 from dasman.memory.workspace_context import resolve_followup_prompt
 
 
@@ -77,3 +83,53 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
     assert hypotheses[0]["possible_mechanism"] == "Oxidative stress and endothelial dysfunction."
     assert evidence["open_targets"][0]["external_id"] == "ACE"
     assert strongest["recommended_first_study"] == "Retrospective CGM-UACR cohort study"
+
+
+def test_memory_extracts_experiment_designer_outputs() -> None:
+    output = {
+        "research_question": "Does nocturnal CGM variability predict UACR progression?",
+        "study_title": "Nocturnal CGM Variability and Early Kidney Risk",
+        "background_rationale": "This design tests a plausible early-risk signal.",
+        "hypothesis": "Higher nocturnal variability predicts rising UACR.",
+        "study_design_type": "retrospective cohort",
+        "publication_angle": "A low-burden digital biomarker study.",
+        "next_steps": ["Confirm CGM window definitions", "Draft analysis plan"],
+        "limitations": ["Residual confounding is likely."],
+    }
+
+    hypotheses = _active_hypotheses(output)
+    strongest = _strongest_direction(output)
+
+    assert hypotheses[0]["hypothesis"] == "Higher nocturnal variability predicts rising UACR."
+    assert strongest["direction"] == "Nocturnal CGM Variability and Early Kidney Risk"
+    assert strongest["recommended_first_study"] == "retrospective cohort"
+    assert "Confirm CGM window definitions" in _next_steps(output)
+
+
+def test_memory_extracts_literature_and_attachment_outputs() -> None:
+    literature_output = {
+        "question_interpretation": "CGM patterns and early kidney disease",
+        "research_gaps": [
+            {
+                "gap": "Few studies link nocturnal CGM metrics to early UACR changes.",
+                "why_it_matters": "It defines the next evidence gap.",
+            }
+        ],
+        "recommended_next_steps": ["Run a targeted CGM-UACR literature search"],
+        "sources_used": [{"source_id": "pubmed:1", "source_type": "pubmed", "title": "CGM study"}],
+    }
+    combined_output = {
+        "overall_summary": "The file and image point toward vascular risk phenotyping.",
+        "research_hypotheses": ["Retinal vascular changes and CGM variability cluster together."],
+        "cross_attachment_connections": ["Both artifacts suggest microvascular stress."],
+        "suggested_next_steps": ["Compare image-derived features with CGM variability."],
+    }
+
+    evidence = _evidence_map(literature_output)
+    questions = _open_questions(literature_output)
+    hypotheses = _active_hypotheses(combined_output)
+
+    assert evidence["sources"][0]["source_id"] == "pubmed:1"
+    assert questions[0]["question"].startswith("Few studies")
+    assert hypotheses[0]["hypothesis"].startswith("Retinal vascular changes")
+    assert "Compare image-derived features" in _next_steps(combined_output)[0]

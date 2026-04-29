@@ -18,12 +18,14 @@ from dasman.db.models.enums import MessageRole, WorkspaceMemberRole, WorkspaceSt
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace, WorkspaceMember
 from dasman.db.session import get_db_session
+from dasman.memory.workspace_context import WorkspaceContextBuilder
 from dasman.schemas.workspace import (
     WorkspaceCreateRequest,
     WorkspaceArtifactOut,
     WorkspaceListResponse,
     WorkspaceOverviewResponse,
     WorkspaceOut,
+    WorkspaceResearchBrainResponse,
     WorkspaceRecentAnalysisJobOut,
     WorkspaceRecentDatasetOut,
     WorkspaceRecentReportOut,
@@ -335,6 +337,23 @@ async def get_workspace_overview(
             for job in recent_analysis_jobs
         ],
         saved_outputs=saved_outputs,
+    )
+
+
+@router.get("/{workspace_id}/research-brain", response_model=WorkspaceResearchBrainResponse)
+async def get_workspace_research_brain(
+    workspace_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+) -> WorkspaceResearchBrainResponse:
+    workspace = await _get_workspace_or_404(db, workspace_id)
+    await ensure_can_read_workspace(db, user=current_user, workspace=workspace)
+    context = await WorkspaceContextBuilder(db).build(workspace_id)
+    return WorkspaceResearchBrainResponse(
+        workspace_id=workspace_id,
+        research_state=context.get("research_state", {}),
+        source_material=context.get("source_material", {}),
+        safety_rules=context.get("safety_rules", {}),
     )
 
 

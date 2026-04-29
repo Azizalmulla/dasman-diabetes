@@ -16,7 +16,7 @@ import type { ChatAttachment } from "@/lib/api";
 import type { ToolId } from "./tools";
 
 export type ActiveTool = "auto" | ToolId;
-export type RightPanelTabId = "run" | "sources" | "artifacts" | "files";
+export type RightPanelTabId = "brain" | "sources" | "artifacts" | "files" | "run";
 
 export type ShellContextValue = {
   activeTool: ActiveTool;
@@ -38,7 +38,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [nextAttachments, setNextAttachments] = useState<ChatAttachment[]>([]);
-  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTabId>("run");
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTabId>("brain");
 
   const value = useMemo<ShellContextValue>(
     () => ({

@@ -515,6 +515,24 @@ export type WorkspaceOverview = {
   saved_outputs: WorkspaceArtifact[];
 };
 
+export type WorkspaceResearchBrain = {
+  workspace_id: string;
+  research_state: {
+    has_memory?: boolean;
+    current_research_goal?: string | null;
+    active_hypotheses?: Array<Record<string, unknown>>;
+    evidence_map?: Record<string, unknown>;
+    mechanisms?: Array<Record<string, unknown>>;
+    artifacts?: Record<string, unknown>;
+    strongest_direction?: Record<string, unknown>;
+    open_questions?: Array<Record<string, unknown>>;
+    next_steps?: string[];
+    updated_at?: string;
+  };
+  source_material: Record<string, unknown>;
+  safety_rules: Record<string, unknown>;
+};
+
 export type IntentTool =
   | "auto"
   | "discovery_lab"

@@ -101,3 +101,10 @@ class WorkspaceOverviewResponse(BaseModel):
     recent_datasets: list[WorkspaceRecentDatasetOut]
     recent_analysis_jobs: list[WorkspaceRecentAnalysisJobOut]
     saved_outputs: list[WorkspaceArtifactOut]
+
+
+class WorkspaceResearchBrainResponse(BaseModel):
+    workspace_id: UUID
+    research_state: dict
+    source_material: dict
+    safety_rules: dict

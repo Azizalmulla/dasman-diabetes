@@ -2,16 +2,19 @@
 
 import { cn } from "@/lib/cn";
 
+import { ArtifactsPanel } from "./artifacts-panel";
 import { FilesPanel } from "./files-panel";
+import { ResearchBrainPanel } from "./research-brain-panel";
 import { RunTimeline } from "./run-timeline";
 import { useShell, type RightPanelTabId } from "./shell-context";
 import { SourcesList } from "./sources-list";
 
 const TABS: Array<{ id: RightPanelTabId; label: string }> = [
-  { id: "run", label: "Run" },
+  { id: "brain", label: "Brain" },
   { id: "sources", label: "Sources" },
   { id: "artifacts", label: "Artifacts" },
   { id: "files", label: "Files" },
+  { id: "run", label: "Run" },
 ];
 
 export function RightPanel({
@@ -43,7 +46,7 @@ export function RightPanel({
   return (
     <aside className="flex h-screen w-[380px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
-        <p className="text-sm font-medium text-text">Context</p>
+        <p className="text-sm font-medium text-text">Research Brain</p>
         <button
           type="button"
           onClick={onToggle}
@@ -73,16 +76,16 @@ export function RightPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        {rightPanelTab === "run" ? (
-          <RunTimeline run={latestRun} events={streamEvents} />
+        {rightPanelTab === "brain" ? (
+          <ResearchBrainPanel workspaceId={workspaceId} refreshKey={latestRun?.id ?? null} />
         ) : rightPanelTab === "sources" ? (
           <SourcesList run={latestRun} />
         ) : rightPanelTab === "artifacts" ? (
-          <p className="text-sm text-text-secondary">
-            Hypotheses, study designs, and reports generated in this workspace will appear here.
-          </p>
-        ) : (
+          <ArtifactsPanel workspaceId={workspaceId} refreshKey={latestRun?.id ?? null} />
+        ) : rightPanelTab === "files" ? (
           <FilesPanel workspaceId={workspaceId} />
+        ) : (
+          <RunTimeline run={latestRun} events={streamEvents} />
         )}
       </div>
     </aside>
