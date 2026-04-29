@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-SourceType = Literal["pubmed", "semantic_scholar", "clinical_trials"]
+SourceType = Literal["pubmed", "semantic_scholar", "clinical_trials", "open_targets"]
 
 
 @dataclass(frozen=True)

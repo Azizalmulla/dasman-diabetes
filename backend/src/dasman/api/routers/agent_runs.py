@@ -76,6 +76,7 @@ def get_evidence_toolset(settings: Settings = Depends(get_settings)) -> External
         pubmed_max_results=settings.pubmed_max_results,
         semantic_scholar_max_results=settings.semantic_scholar_max_results,
         clinical_trials_max_results=settings.clinical_trials_max_results,
+        open_targets_max_results=settings.open_targets_max_results,
         timeout_seconds=settings.external_tool_timeout_seconds,
         ncbi_email=settings.ncbi_email,
         ncbi_tool=settings.ncbi_tool,

@@ -18,6 +18,47 @@ SEMANTIC_SCHOLAR_MIN_INTERVAL_SECONDS = 1.1
 _SEMANTIC_SCHOLAR_RATE_LIMIT_LOCK = asyncio.Lock()
 _SEMANTIC_SCHOLAR_LAST_REQUEST_AT = 0.0
 
+OPEN_TARGETS_SEARCH_QUERY = """
+query OpenTargetsDiseaseSearch($queryString: String!) {
+  search(queryString: $queryString) {
+    hits {
+      id
+      entity
+      object {
+        ... on Disease {
+          id
+          name
+          description
+        }
+      }
+    }
+  }
+}
+"""
+
+OPEN_TARGETS_DISEASE_TARGETS_QUERY = """
+query OpenTargetsDiseaseTargets($efoId: String!, $size: Int!) {
+  disease(efoId: $efoId) {
+    id
+    name
+    associatedTargets(page: { index: 0, size: $size }) {
+      rows {
+        score
+        target {
+          id
+          approvedSymbol
+          approvedName
+        }
+        datatypeScores {
+          id
+          score
+        }
+      }
+    }
+  }
+}
+"""
+
 
 class EvidenceToolError(Exception):
     pass
@@ -70,12 +111,29 @@ class BaseHTTPAdapter(ExternalEvidenceAdapter):
         response = await self._request("GET", url, params=params, timeout_seconds=timeout_seconds)
         return response.text
 
+    async def _post_json(
+        self,
+        url: str,
+        *,
+        json_payload: dict[str, Any],
+        timeout_seconds: float,
+    ) -> dict[str, Any]:
+        response = await self._request(
+            "POST",
+            url,
+            params={},
+            json_payload=json_payload,
+            timeout_seconds=timeout_seconds,
+        )
+        return response.json()
+
     async def _request(
         self,
         method: str,
         url: str,
         *,
         params: dict[str, Any],
+        json_payload: dict[str, Any] | None = None,
         timeout_seconds: float,
     ) -> httpx.Response:
         last_error: Exception | None = None
@@ -89,6 +147,7 @@ class BaseHTTPAdapter(ExternalEvidenceAdapter):
                         method,
                         url,
                         params=params,
+                        json=json_payload,
                         headers=self._headers(),
                     )
                 if response.status_code in {429, 500, 502, 503, 504} and attempt == 0:
@@ -254,6 +313,115 @@ async def _wait_for_semantic_scholar_rate_limit() -> None:
         _SEMANTIC_SCHOLAR_LAST_REQUEST_AT = time.monotonic()
 
 
+class OpenTargetsAdapter(BaseHTTPAdapter):
+    tool_name = "open_targets_associations"
+    source_type: SourceType = "open_targets"
+    graphql_url = "https://api.platform.opentargets.org/api/v4/graphql"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        cache_key = self._cache_key(query, max_results)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        disease_ids = await self._resolve_disease_ids(query=query, timeout_seconds=timeout_seconds)
+        if not disease_ids:
+            self.cache.set(cache_key, [])
+            return []
+
+        now = datetime.now(UTC)
+        items: list[ExternalEvidenceItem] = []
+        seen: set[str] = set()
+        for disease_id, disease_name in disease_ids:
+            rows = await self._associated_targets(
+                disease_id=disease_id,
+                timeout_seconds=timeout_seconds,
+            )
+            for row in rows:
+                item = _normalize_open_targets_association(
+                    row,
+                    disease_id=disease_id,
+                    disease_name=disease_name,
+                    now=now,
+                    query=query,
+                )
+                if item is None or item.source_key in seen:
+                    continue
+                seen.add(item.source_key)
+                items.append(item)
+                if len(items) >= max_results:
+                    self.cache.set(cache_key, items)
+                    return items
+
+        self.cache.set(cache_key, items)
+        return items
+
+    async def _resolve_disease_ids(
+        self,
+        *,
+        query: str,
+        timeout_seconds: float,
+    ) -> list[tuple[str, str]]:
+        resolved: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for candidate in _open_targets_candidate_queries(query):
+            data = await self._post_json(
+                self.graphql_url,
+                json_payload={
+                    "query": OPEN_TARGETS_SEARCH_QUERY,
+                    "variables": {"queryString": candidate},
+                },
+                timeout_seconds=timeout_seconds,
+            )
+            hits = data.get("data", {}).get("search", {}).get("hits", [])
+            for hit in hits:
+                if not isinstance(hit, dict) or hit.get("entity") != "disease":
+                    continue
+                disease = hit.get("object")
+                if not isinstance(disease, dict):
+                    continue
+                disease_id = hit.get("id") or disease.get("id")
+                disease_name = disease.get("name")
+                if not isinstance(disease_id, str) or not isinstance(disease_name, str):
+                    continue
+                if disease_id in seen:
+                    continue
+                seen.add(disease_id)
+                resolved.append((disease_id, disease_name))
+                break
+            if len(resolved) >= 3:
+                break
+        return resolved
+
+    async def _associated_targets(
+        self,
+        *,
+        disease_id: str,
+        timeout_seconds: float,
+    ) -> list[dict[str, Any]]:
+        data = await self._post_json(
+            self.graphql_url,
+            json_payload={
+                "query": OPEN_TARGETS_DISEASE_TARGETS_QUERY,
+                "variables": {"efoId": disease_id, "size": 8},
+            },
+            timeout_seconds=timeout_seconds,
+        )
+        rows = (
+            data.get("data", {})
+            .get("disease", {})
+            .get("associatedTargets", {})
+            .get("rows", [])
+        )
+        return [row for row in rows if isinstance(row, dict)]
+
+
 class ClinicalTrialsAdapter(BaseHTTPAdapter):
     tool_name = "clinical_trials_search"
     source_type: SourceType = "clinical_trials"
@@ -334,6 +502,7 @@ def build_default_evidence_toolset(
     pubmed_max_results: int,
     semantic_scholar_max_results: int,
     clinical_trials_max_results: int,
+    open_targets_max_results: int,
     timeout_seconds: float,
     ncbi_email: str | None = None,
     ncbi_tool: str | None = None,
@@ -348,6 +517,7 @@ def build_default_evidence_toolset(
                 ncbi_api_key=ncbi_api_key,
             ),
             SemanticScholarAdapter(api_key=semantic_scholar_api_key),
+            OpenTargetsAdapter(),
             ClinicalTrialsAdapter(),
         ],
         timeout_seconds=timeout_seconds,
@@ -355,6 +525,7 @@ def build_default_evidence_toolset(
             "pubmed": pubmed_max_results,
             "semantic_scholar": semantic_scholar_max_results,
             "clinical_trials": clinical_trials_max_results,
+            "open_targets": open_targets_max_results,
         },
     )
 
@@ -455,6 +626,84 @@ def _normalize_clinical_trial(study: dict[str, Any], *, now: datetime) -> Extern
         relevance_reason="ClinicalTrials.gov result returned for the Discovery Lab query.",
         retrieved_at=now,
     )
+
+
+def _normalize_open_targets_association(
+    row: dict[str, Any],
+    *,
+    disease_id: str,
+    disease_name: str,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem | None:
+    target = row.get("target")
+    if not isinstance(target, dict):
+        return None
+    target_id = target.get("id")
+    symbol = target.get("approvedSymbol")
+    name = target.get("approvedName")
+    score = row.get("score")
+    if not isinstance(target_id, str) or not isinstance(symbol, str):
+        return None
+    datatype_scores = row.get("datatypeScores")
+    mechanisms = _open_targets_datatype_summary(datatype_scores)
+    score_text = f"{float(score):.3f}" if isinstance(score, (int, float)) else "not reported"
+    summary_parts = [
+        f"Open Targets links {symbol} ({name or 'target name unavailable'}) to {disease_name}.",
+        f"Overall target-disease association score: {score_text}.",
+    ]
+    if mechanisms:
+        summary_parts.append(f"Evidence datatype scores: {mechanisms}.")
+    return ExternalEvidenceItem(
+        source_type="open_targets",
+        source_name="Open Targets Platform",
+        title=f"{symbol} - {disease_name} target association",
+        abstract_or_summary=" ".join(summary_parts),
+        url=f"https://platform.opentargets.org/evidence/{target_id}/{disease_id}",
+        external_id=f"{target_id}:{disease_id}",
+        journal_or_venue="Open Targets Platform",
+        relevance_reason=(
+            "Open Targets target-disease association returned for mechanism and "
+            f"biological-plausibility context. Query: {query}"
+        ),
+        retrieved_at=now,
+    )
+
+
+def _open_targets_datatype_summary(datatype_scores: Any) -> str | None:
+    if not isinstance(datatype_scores, list):
+        return None
+    parts: list[str] = []
+    for item in datatype_scores:
+        if not isinstance(item, dict):
+            continue
+        datatype = item.get("id")
+        score = item.get("score")
+        if isinstance(datatype, str) and isinstance(score, (int, float)) and score > 0:
+            parts.append(f"{datatype}={float(score):.2f}")
+    return ", ".join(parts[:5]) or None
+
+
+def _open_targets_candidate_queries(query: str) -> list[str]:
+    lowered = query.lower()
+    candidates: list[str] = []
+    phrase_map = [
+        ("retinopathy", "diabetic retinopathy"),
+        ("kidney", "diabetic kidney disease"),
+        ("nephropathy", "diabetic kidney disease"),
+        ("obesity", "obesity"),
+        ("inflammation", "inflammation"),
+        ("inflammatory", "inflammation"),
+        ("type 2", "type 2 diabetes mellitus"),
+        ("t2d", "type 2 diabetes mellitus"),
+        ("diabetes", "type 2 diabetes mellitus"),
+    ]
+    for marker, phrase in phrase_map:
+        if marker in lowered and phrase not in candidates:
+            candidates.append(phrase)
+    if not candidates:
+        candidates.append(query[:120])
+    return candidates[:4]
 
 
 def _pubmed_authors(article: ET.Element) -> list[str]:

@@ -88,7 +88,7 @@ export type AgentRun = {
 
 export type EvidenceSource = {
   source_id: string;
-  source_type: "pubmed" | "semantic_scholar" | "clinical_trials";
+  source_type: "pubmed" | "semantic_scholar" | "clinical_trials" | "open_targets";
   source_name: string;
   title: string;
   abstract_or_summary: string | null;

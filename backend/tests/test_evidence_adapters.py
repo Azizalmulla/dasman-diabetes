@@ -4,6 +4,7 @@ import pytest
 from dasman.evidence.adapters import (
     ClinicalTrialsAdapter,
     ExternalEvidenceToolset,
+    OpenTargetsAdapter,
     PubMedAdapter,
     SemanticScholarAdapter,
     evidence_status_for_results,
@@ -140,6 +141,73 @@ async def test_clinical_trials_adapter_normalizes_response() -> None:
     assert items[0].trial_status == "RECRUITING"
     assert items[0].conditions == ["Type 2 Diabetes"]
     assert items[0].interventions == ["Metformin"]
+
+
+@pytest.mark.asyncio
+async def test_open_targets_adapter_normalizes_target_associations() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        body = request.content.decode()
+        if "OpenTargetsDiseaseSearch" in body:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "search": {
+                            "hits": [
+                                {
+                                    "id": "EFO_0001360",
+                                    "entity": "disease",
+                                    "object": {
+                                        "id": "EFO_0001360",
+                                        "name": "type 2 diabetes mellitus",
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "disease": {
+                        "id": "EFO_0001360",
+                        "name": "type 2 diabetes mellitus",
+                        "associatedTargets": {
+                            "rows": [
+                                {
+                                    "score": 0.91,
+                                    "target": {
+                                        "id": "ENSG00000132170",
+                                        "approvedSymbol": "PPARG",
+                                        "approvedName": "peroxisome proliferator activated receptor gamma",
+                                    },
+                                    "datatypeScores": [
+                                        {"id": "genetic_association", "score": 0.8},
+                                        {"id": "known_drug", "score": 0.6},
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                }
+            },
+        )
+
+    adapter = OpenTargetsAdapter(transport_factory=lambda: httpx.MockTransport(handler))
+    items = await adapter.search(query="type 2 diabetes mechanisms", max_results=1, timeout_seconds=2)
+
+    assert len(seen_requests) == 2
+    assert items[0].source_type == "open_targets"
+    assert items[0].source_name == "Open Targets Platform"
+    assert items[0].external_id == "ENSG00000132170:EFO_0001360"
+    assert "PPARG" in items[0].title
+    assert "0.910" in (items[0].abstract_or_summary or "")
+    assert "genetic_association=0.80" in (items[0].abstract_or_summary or "")
 
 
 @pytest.mark.asyncio
