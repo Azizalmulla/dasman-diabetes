@@ -6,8 +6,9 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypedDict
 
+from langgraph.graph import END, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.config import Settings
@@ -120,6 +121,19 @@ class AgentContext:
     vision_provider: VisionProvider | None = None
 
 
+class DiscoveryGraphState(TypedDict, total=False):
+    prompt: str
+    creativity_level: str
+    router_output: dict[str, Any]
+    planner_output: dict[str, Any]
+    evidence_output: dict[str, Any]
+    evidence_items: list[ExternalEvidenceItem]
+    synthesis_output: dict[str, Any]
+    critic_output: dict[str, Any]
+    final_output: dict[str, Any]
+    safety_output: dict[str, Any]
+
+
 class DiscoveryLabOrchestrator:
     def __init__(self, context: AgentContext) -> None:
         self.context = context
@@ -128,6 +142,39 @@ class DiscoveryLabOrchestrator:
         self, agent_run: AgentRun, *, prompt: str, creativity_level: str
     ) -> dict[str, Any]:
         try:
+            final_state = await self._build_discovery_graph(agent_run).ainvoke(
+                {"prompt": prompt, "creativity_level": creativity_level}
+            )
+            final_output = final_state["final_output"]
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    def _build_discovery_graph(self, agent_run: AgentRun):
+        graph = StateGraph(DiscoveryGraphState)
+        graph.add_node("planner_router", self._planner_router_node(agent_run))
+        graph.add_node("evidence_tools", self._evidence_tools_node(agent_run))
+        graph.add_node("synthesis", self._synthesis_node(agent_run))
+        graph.add_node("critic", self._critic_node(agent_run))
+        graph.add_node("safety", self._safety_node(agent_run))
+        graph.add_node("final_response", self._final_response_node(agent_run))
+        graph.set_entry_point("planner_router")
+        graph.add_edge("planner_router", "evidence_tools")
+        graph.add_edge("evidence_tools", "synthesis")
+        graph.add_edge("synthesis", "critic")
+        graph.add_edge("critic", "safety")
+        graph.add_edge("safety", "final_response")
+        graph.add_edge("final_response", END)
+        return graph.compile()
+
+    def _planner_router_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
+            prompt = state["prompt"]
             router_output = await self._run_llm_step(
                 agent_run,
                 ordinal=1,
@@ -144,12 +191,28 @@ class DiscoveryLabOrchestrator:
                 model=self.context.llm.models.router_planner,
                 user_payload={"prompt": prompt, "router_output": router_output},
             )
+            return {"router_output": router_output, "planner_output": planner_output}
+
+        return node
+
+    def _evidence_tools_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
             evidence_output = await self._run_evidence_step(
                 agent_run,
                 ordinal=3,
-                prompt=prompt,
-                planner_output=planner_output,
+                prompt=state["prompt"],
+                planner_output=state["planner_output"],
             )
+            return {
+                "evidence_output": evidence_output,
+                "evidence_items": _evidence_items_from_output(evidence_output),
+            }
+
+        return node
+
+    def _synthesis_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
+            evidence_output = state["evidence_output"]
             synthesis_output = await self._run_llm_step(
                 agent_run,
                 ordinal=4,
@@ -157,46 +220,62 @@ class DiscoveryLabOrchestrator:
                 prompt_name="discovery_synthesis",
                 model=self.context.llm.models.main,
                 user_payload={
-                    "prompt": prompt,
-                    "creativity_level": creativity_level,
-                    "planner_output": planner_output,
+                    "prompt": state["prompt"],
+                    "creativity_level": state["creativity_level"],
+                    "planner_output": state["planner_output"],
                     "external_evidence": evidence_output,
                     "allowed_sources": evidence_output["sources"],
                     "required_evidence_status": evidence_output["evidence_status"],
                 },
             )
-            evidence_items = _evidence_items_from_output(evidence_output)
-            synthesis_output = _normalize_discovery_output(
-                synthesis_output,
-                prompt=prompt,
-                creativity_level=creativity_level,
-                evidence_status=evidence_output["evidence_status"],
-                evidence_items=evidence_items,
-            )
+            return {
+                "synthesis_output": _normalize_discovery_output(
+                    synthesis_output,
+                    prompt=state["prompt"],
+                    creativity_level=state["creativity_level"],
+                    evidence_status=evidence_output["evidence_status"],
+                    evidence_items=state["evidence_items"],
+                )
+            }
+
+        return node
+
+    def _critic_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
             critic_output = await self._run_llm_step(
                 agent_run,
                 ordinal=5,
                 agent_name="critic",
                 prompt_name="critic",
                 model=self.context.llm.models.critic,
-                user_payload=synthesis_output,
+                user_payload=state["synthesis_output"],
             )
-            final_output = _apply_critic_reviews(
-                synthesis_output,
-                critic_output,
-                evidence_items=evidence_items,
-            )
+            return {
+                "critic_output": critic_output,
+                "final_output": _apply_critic_reviews(
+                    state["synthesis_output"],
+                    critic_output,
+                    evidence_items=state["evidence_items"],
+                ),
+            }
+
+        return node
+
+    def _safety_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
             safety_output = await self._run_llm_step(
                 agent_run,
                 ordinal=6,
                 agent_name="safety",
                 prompt_name="safety",
                 model=self.context.llm.models.safety,
-                user_payload=final_output,
+                user_payload=state["final_output"],
             )
+            final_output = state["final_output"]
+            evidence_output = state["evidence_output"]
             final_output["safety_review"] = _sanitize_unapproved_source_claims(
                 safety_output,
-                evidence_items=evidence_items,
+                evidence_items=state["evidence_items"],
             )
             final_output["evidence_status"] = evidence_output["evidence_status"]
             final_output["sources_used"] = evidence_output["sources"]
@@ -204,15 +283,16 @@ class DiscoveryLabOrchestrator:
             final_output.setdefault("overall_limitations", []).append(
                 _evidence_limitation_for_status(evidence_output["evidence_status"])
             )
-            await self._record_final_step(agent_run, final_output)
-            agent_run.status = RunStatus.SUCCEEDED
-            agent_run.finished_at = datetime.now(UTC)
-            return final_output
-        except Exception as exc:
-            agent_run.status = RunStatus.FAILED
-            agent_run.error = str(exc)
-            agent_run.finished_at = datetime.now(UTC)
-            raise
+            return {"safety_output": safety_output, "final_output": final_output}
+
+        return node
+
+    def _final_response_node(self, agent_run: AgentRun):
+        async def node(state: DiscoveryGraphState) -> DiscoveryGraphState:
+            await self._record_final_step(agent_run, state["final_output"])
+            return {"final_output": state["final_output"]}
+
+        return node
 
     async def _run_llm_step(
         self,
