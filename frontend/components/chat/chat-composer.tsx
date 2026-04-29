@@ -14,17 +14,17 @@ import { ToolPicker } from "./tool-picker";
 
 export function ChatComposer({
   disabled,
-  attachment,
+  attachments,
   uploading,
   onAttach,
   onRemoveAttachment,
   onSubmit,
 }: {
   disabled?: boolean;
-  attachment?: ChatAttachment | null;
+  attachments?: ChatAttachment[];
   uploading?: boolean;
-  onAttach: (file: File) => void;
-  onRemoveAttachment: () => void;
+  onAttach: (files: File[]) => void;
+  onRemoveAttachment: (fileId: string) => void;
   onSubmit: (prompt: string) => void;
 }) {
   const [value, setValue] = useState("");
@@ -54,18 +54,26 @@ export function ChatComposer({
     <form onSubmit={handleSubmit} className="border-t border-line bg-canvas px-4 py-3">
       <div className="mx-auto max-w-3xl">
         <div className="rounded-lg border border-line bg-card focus-within:border-text">
-          {attachment ? (
-            <div className="flex items-center justify-between gap-2 border-b border-divider px-3 py-2">
-              <span className="truncate rounded-sm border border-line bg-surface px-2 py-1 text-xs text-text-secondary">
-                {attachment.kind}: {attachment.label}
-              </span>
-              <button
-                type="button"
-                onClick={onRemoveAttachment}
-                className="text-xs text-text-muted hover:text-text"
-              >
-                Remove
-              </button>
+          {attachments?.length ? (
+            <div className="flex flex-wrap gap-2 border-b border-divider px-3 py-2">
+              {attachments.map((attachment) => (
+                <span
+                  key={`${attachment.kind}-${attachment.file_id}`}
+                  className="flex max-w-full items-center gap-2 rounded-sm border border-line bg-surface px-2 py-1 text-xs text-text-secondary"
+                >
+                  <span className="truncate">
+                    {attachment.kind}: {attachment.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAttachment(attachment.file_id)}
+                    className="shrink-0 text-text-muted hover:text-text"
+                    aria-label={`Remove ${attachment.label}`}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
             </div>
           ) : null}
           <textarea
@@ -84,14 +92,15 @@ export function ChatComposer({
               <input
                 id={inputId}
                 type="file"
+                multiple
                 accept=".csv,.xls,.xlsx,.png,.jpg,.jpeg,.pdf,text/csv,application/pdf,image/png,image/jpeg,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="sr-only"
                 disabled={disabled || uploading}
                 onChange={(event) => {
-                  const file = event.target.files?.[0];
+                  const files = Array.from(event.target.files ?? []);
                   event.target.value = "";
-                  if (file) {
-                    onAttach(file);
+                  if (files.length) {
+                    onAttach(files);
                   }
                 }}
               />

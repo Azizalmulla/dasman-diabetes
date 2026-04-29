@@ -13,6 +13,7 @@ class IntentTool(StrEnum):
     REPORT_BUILDER = "report_builder"
     DATASET_EXPLORER = "dataset_explorer"
     IMAGING_ASSISTANT = "imaging_assistant"
+    PDF_INTELLIGENCE = "pdf_intelligence"
     PLAIN_CHAT = "plain_chat"
     ASK_CLARIFICATION = "ask_clarification"
 
@@ -23,12 +24,31 @@ class IntentConfidence(StrEnum):
     HIGH = "high"
 
 
+class IntentAttachmentType(StrEnum):
+    IMAGE = "image"
+    DATASET = "dataset"
+    PDF = "pdf"
+    OTHER = "other"
+
+
+class IntentAttachmentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    type: IntentAttachmentType
+    filename: str
+    mime: str
+    size_bytes: int = Field(ge=0)
+    file_id: UUID | None = None
+
+
 class IntentAttachmentContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dataset_id: UUID | None = None
     image_id: UUID | None = None
     file_id: UUID | None = None
+    attachments: list[IntentAttachmentItem] = Field(default_factory=list, max_length=5)
 
 
 class IntentClassifyRequest(BaseModel):

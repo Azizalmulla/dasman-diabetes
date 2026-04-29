@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import base64
+
 import httpx
 
 from dasman.config import Settings
-from dasman.llm.provider import LLMCompletion, LLMConfigurationError, LLMMessage, LLMProviderError
+from dasman.llm.provider import (
+    LLMCompletion,
+    LLMConfigurationError,
+    LLMFileInput,
+    LLMMessage,
+    LLMProviderError,
+)
 
 READ_TIMEOUT_RETRY_ATTEMPTS = 1
 
@@ -36,6 +44,69 @@ class OpenAIProvider:
             messages=messages,
             response_format=response_format,
             temperature=temperature,
+        )
+
+    async def complete_with_files(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput],
+        response_format: str | None = None,
+    ) -> LLMCompletion:
+        try:
+            self.settings.validate_llm_runtime()
+        except RuntimeError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
+        if not _uses_responses_api(model):
+            raise LLMConfigurationError(
+                "File inputs require a Responses API model such as GPT-5.5."
+            )
+
+        content: list[dict] = [{"type": "input_text", "text": user_prompt}]
+        for file_input in files:
+            encoded = base64.b64encode(file_input.path.read_bytes()).decode("ascii")
+            content.append(
+                {
+                    "type": "input_file",
+                    "filename": file_input.filename,
+                    "file_data": f"data:{file_input.mime};base64,{encoded}",
+                    "detail": "low",
+                }
+            )
+
+        payload: dict = {
+            "model": model,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": content},
+            ],
+            "reasoning": {"effort": self._reasoning_effort_for_model(model)},
+        }
+        if response_format == "json":
+            payload["text"] = {"format": _responses_json_object_format()}
+
+        response = await self._post_openai(
+            endpoint="responses",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI provider",
+            config_hint=(
+                "Set OPENAI_MODEL_MAIN in .env to a Responses API model that supports file inputs."
+            ),
+            timeout_seconds=self._timeout_for_model(model),
+        )
+        data = response.json()
+        content_text = _response_output_text(data)
+        if not content_text:
+            raise LLMProviderError("OpenAI provider returned an empty file-input completion")
+        usage = data.get("usage", {})
+        return LLMCompletion(
+            content=content_text,
+            model=data.get("model", model),
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
         )
 
     async def _complete_with_chat_completions(

@@ -37,6 +37,7 @@ const TOOL_TO_MODE = {
   reports: "report_builder",
   datasets: "dataset_explorer",
   imaging: "imaging_assistant",
+  "pdf-intelligence": "pdf_intelligence",
 } as const;
 
 const MODE_LABEL: Record<string, string> = {
@@ -47,7 +48,11 @@ const MODE_LABEL: Record<string, string> = {
   report_builder: "Report Builder",
   dataset_explorer: "Dataset Explorer",
   imaging_assistant: "Imaging Assistant",
+  pdf_intelligence: "PDF Intelligence",
 };
+
+const MAX_ATTACHMENTS = 5;
+const MAX_TOTAL_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
@@ -55,8 +60,8 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     activeTool,
     setActiveTool,
     setLatestRun,
-    nextAttachment,
-    setNextAttachment,
+    nextAttachments,
+    setNextAttachments,
     setStreamEvents,
     setRightPanelTab,
   } = useShell();
@@ -138,7 +143,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       const label = MODE_LABEL[routing.suggested_run.mode] ?? "workflow";
       setPendingAssistantLabel(`Running ${label}…`);
       await runAgentWorkflow({ token, suggestedRun: routing.suggested_run });
-      setNextAttachment(null);
+      setNextAttachments([]);
     } catch (err) {
       setRunError(
         err instanceof Error ? err.message : "Could not route or start the workflow",
@@ -152,7 +157,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   }
 
   async function routeIntent({ prompt, token }: { prompt: string; token: string }) {
-    const attached = attachmentPayload(nextAttachment);
+    const attached = attachmentPayload(nextAttachments);
     if (activeTool !== "auto") {
       const mode = TOOL_TO_MODE[activeTool];
       return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
@@ -173,7 +178,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     });
   }
 
-  async function handleAttach(file: File) {
+  async function handleAttach(files: File[]) {
     const token = getAccessToken();
     if (!token) {
       router.replace("/login");
@@ -182,8 +187,22 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     setUploading(true);
     setRunError(null);
     try {
-      const attachment = await uploadAttachment({ file, token, workspaceId });
-      setNextAttachment(attachment);
+      if (nextAttachments.length + files.length > MAX_ATTACHMENTS) {
+        throw new Error(`Attach up to ${MAX_ATTACHMENTS} files per message.`);
+      }
+      const currentSize = nextAttachments.reduce(
+        (total, attachment) => total + attachment.size_bytes,
+        0,
+      );
+      const addedSize = files.reduce((total, file) => total + file.size, 0);
+      if (currentSize + addedSize > MAX_TOTAL_ATTACHMENT_BYTES) {
+        throw new Error("Attached files exceed the 50 MB total limit.");
+      }
+      const uploaded: ChatAttachment[] = [];
+      for (const file of files) {
+        uploaded.push(await uploadAttachment({ file, token, workspaceId }));
+      }
+      setNextAttachments((current) => dedupeAttachments([...current, ...uploaded]));
       setRightPanelTab("files");
     } catch (err) {
       setRunError(err instanceof Error ? err.message : "Could not attach file");
@@ -269,10 +288,14 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       </div>
       <ChatComposer
         disabled={running}
-        attachment={nextAttachment}
+        attachments={nextAttachments}
         uploading={uploading}
         onAttach={handleAttach}
-        onRemoveAttachment={() => setNextAttachment(null)}
+        onRemoveAttachment={(fileId) =>
+          setNextAttachments((current) =>
+            current.filter((attachment) => attachment.file_id !== fileId),
+          )
+        }
         onSubmit={handleSubmit}
       />
     </div>
@@ -300,6 +323,8 @@ async function uploadAttachment({
       kind: "image",
       label: response.image.file?.filename ?? name,
       file_id: response.image.file_id,
+      mime: response.image.file?.mime ?? file.type,
+      size_bytes: response.image.file?.size_bytes ?? file.size,
       image_id: response.image.id,
     };
   }
@@ -322,6 +347,8 @@ async function uploadAttachment({
       kind: "dataset",
       label: response.dataset.file?.filename ?? name,
       file_id: response.dataset.file_id,
+      mime: response.dataset.file?.mime ?? file.type,
+      size_bytes: response.dataset.file?.size_bytes ?? file.size,
       dataset_id: response.dataset.id,
     };
   }
@@ -333,22 +360,40 @@ async function uploadAttachment({
     );
     return {
       kind: "pdf",
-      label: name,
+      label: response.file.filename ?? name,
       file_id: response.file.id,
+      mime: response.file.mime,
+      size_bytes: response.file.size_bytes,
     };
   }
   throw new Error("Unsupported attachment type. Use PNG/JPEG, CSV/Excel, or PDF.");
 }
 
-function attachmentPayload(attachment: ChatAttachment | null) {
-  if (!attachment) {
+function attachmentPayload(attachments: ChatAttachment[]) {
+  if (!attachments.length) {
     return {};
   }
   return {
-    dataset_id: attachment.dataset_id ?? null,
-    image_id: attachment.image_id ?? null,
-    file_id: attachment.file_id,
+    attachments: attachments.map((attachment) => ({
+      id: attachment.dataset_id ?? attachment.image_id ?? attachment.file_id,
+      type: attachment.kind,
+      filename: attachment.label,
+      mime: attachment.mime,
+      size_bytes: attachment.size_bytes,
+      file_id: attachment.file_id,
+    })),
   };
+}
+
+function dedupeAttachments(attachments: ChatAttachment[]) {
+  const seen = new Set<string>();
+  return attachments.filter((attachment) => {
+    if (seen.has(attachment.file_id)) {
+      return false;
+    }
+    seen.add(attachment.file_id);
+    return true;
+  });
 }
 
 function ChatLoading() {

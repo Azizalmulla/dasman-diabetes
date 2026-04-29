@@ -25,8 +25,8 @@ export type ShellContextValue = {
   setLatestRun: Dispatch<SetStateAction<AgentRun | null>>;
   streamEvents: string[];
   setStreamEvents: Dispatch<SetStateAction<string[]>>;
-  nextAttachment: ChatAttachment | null;
-  setNextAttachment: Dispatch<SetStateAction<ChatAttachment | null>>;
+  nextAttachments: ChatAttachment[];
+  setNextAttachments: Dispatch<SetStateAction<ChatAttachment[]>>;
   rightPanelTab: RightPanelTabId;
   setRightPanelTab: Dispatch<SetStateAction<RightPanelTabId>>;
 };
@@ -37,7 +37,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [activeTool, setActiveTool] = useState<ActiveTool>("auto");
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
-  const [nextAttachment, setNextAttachment] = useState<ChatAttachment | null>(null);
+  const [nextAttachments, setNextAttachments] = useState<ChatAttachment[]>([]);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTabId>("run");
 
   const value = useMemo<ShellContextValue>(
@@ -48,12 +48,12 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setLatestRun,
       streamEvents,
       setStreamEvents,
-      nextAttachment,
-      setNextAttachment,
+      nextAttachments,
+      setNextAttachments,
       rightPanelTab,
       setRightPanelTab,
     }),
-    [activeTool, latestRun, streamEvents, nextAttachment, rightPanelTab],
+    [activeTool, latestRun, streamEvents, nextAttachments, rightPanelTab],
   );
 
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;

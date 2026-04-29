@@ -524,6 +524,7 @@ export type IntentTool =
   | "report_builder"
   | "dataset_explorer"
   | "imaging_assistant"
+  | "pdf_intelligence"
   | "ask_clarification";
 
 export type IntentConfidence = "low" | "medium" | "high";
@@ -560,6 +561,8 @@ export type ChatAttachment = {
   kind: "dataset" | "image" | "pdf";
   label: string;
   file_id: string;
+  mime: string;
+  size_bytes: number;
   dataset_id?: string;
   image_id?: string;
 };

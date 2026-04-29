@@ -13,9 +13,12 @@ type FilePanelItem = ChatAttachment & {
   size_bytes: number;
 };
 
+const MAX_ATTACHMENTS = 5;
+const MAX_TOTAL_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+
 export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
   const router = useRouter();
-  const { nextAttachment, setNextAttachment } = useShell();
+  const { nextAttachments, setNextAttachments } = useShell();
   const [items, setItems] = useState<FilePanelItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +71,7 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [nextAttachment?.file_id, router, workspaceId]);
+  }, [nextAttachments.length, router, workspaceId]);
 
   const sortedItems = useMemo(
     () =>
@@ -102,12 +105,16 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
   return (
     <div className="space-y-2">
       {sortedItems.map((item) => {
-        const selected = nextAttachment?.file_id === item.file_id;
+        const selected = nextAttachments.some(
+          (attachment) => attachment.file_id === item.file_id,
+        );
         return (
           <button
             key={`${item.kind}-${item.file_id}`}
             type="button"
-            onClick={() => setNextAttachment(item)}
+            onClick={() => {
+              setNextAttachments((current) => toggleAttachment(current, item));
+            }}
             className="w-full rounded-lg border border-line bg-card p-3 text-left hover:bg-surface-2"
           >
             <div className="flex items-center justify-between gap-3">
@@ -131,6 +138,7 @@ function datasetToItem(dataset: DatasetRecord): FilePanelItem {
     kind: "dataset",
     label: dataset.file?.filename ?? "dataset",
     file_id: dataset.file_id,
+    mime: dataset.file?.mime ?? "application/octet-stream",
     dataset_id: dataset.id,
     created_at: dataset.created_at,
     size_bytes: dataset.file?.size_bytes ?? 0,
@@ -142,6 +150,7 @@ function imageToItem(image: ImageRecord): FilePanelItem {
     kind: "image",
     label: image.file?.filename ?? "image",
     file_id: image.file_id,
+    mime: image.file?.mime ?? "application/octet-stream",
     image_id: image.id,
     created_at: image.created_at,
     size_bytes: image.file?.size_bytes ?? 0,
@@ -153,9 +162,24 @@ function fileToItem(file: WorkspaceFile): FilePanelItem {
     kind: "pdf",
     label: file.filename ?? "research-file.pdf",
     file_id: file.id,
+    mime: file.mime,
     created_at: file.created_at,
     size_bytes: file.size_bytes,
   };
+}
+
+function toggleAttachment(current: ChatAttachment[], item: FilePanelItem) {
+  if (current.some((attachment) => attachment.file_id === item.file_id)) {
+    return current.filter((attachment) => attachment.file_id !== item.file_id);
+  }
+  if (current.length >= MAX_ATTACHMENTS) {
+    return current;
+  }
+  const totalSize = current.reduce((total, attachment) => total + attachment.size_bytes, 0);
+  if (totalSize + item.size_bytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    return current;
+  }
+  return [...current, item];
 }
 
 function formatBytes(bytes: number) {

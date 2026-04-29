@@ -16,7 +16,7 @@ from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_read_workspace
 from dasman.db.models.content import Dataset, File, Image
-from dasman.db.models.enums import AgentRunMode
+from dasman.db.models.enums import AgentRunMode, FileKind
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
 from dasman.db.session import get_db_session
@@ -26,6 +26,8 @@ from dasman.schemas.intent import (
     IntentClassifyRequest,
     IntentClassifyResponse,
     IntentConfidence,
+    IntentAttachmentItem,
+    IntentAttachmentType,
     IntentRunRequest,
     IntentTool,
 )
@@ -58,14 +60,20 @@ async def classify_workflow_intent(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"Prompt exceeds the configured limit of {settings.max_agent_prompt_chars} characters",
         )
+    attachments = await _validated_attachments(
+        db, payload=payload, workspace_id=workspace.id, settings=settings
+    )
 
     if payload.forced_tool is not None:
-        response = await _response_for_forced_tool(db, payload=payload, workspace=workspace)
+        response = await _response_for_forced_tool(
+            db, payload=payload, workspace=workspace, attachments=attachments
+        )
     else:
         response = await _response_for_router(
             db,
             payload=payload,
             workspace=workspace,
+            attachments=attachments,
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
         )
@@ -94,25 +102,15 @@ async def _response_for_router(
     *,
     payload: IntentClassifyRequest,
     workspace: Workspace,
+    attachments: list[IntentAttachmentItem],
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
-    if payload.attached.file_id and not payload.attached.dataset_id and not payload.attached.image_id:
-        await _ensure_file_in_workspace(
-            db, workspace_id=workspace.id, file_id=payload.attached.file_id
-        )
-        return _clarification_response(
-            question="PDF reading is not enabled yet. The file is stored in this workspace, but I cannot summarize or analyze PDFs in chat yet.",
-            rationale="A storage-only PDF/research file was attached.",
-            router_model=None,
-            missing_inputs=["pdf_ingestion"],
-        )
-
     try:
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
-            prompt=payload.prompt,
+            prompt=_router_prompt_with_attachment_metadata(payload.prompt, attachments),
         )
         normalized = normalize_router_payload(raw, original_prompt=payload.prompt)
     except (IntentRouterError, KeyError):
@@ -130,6 +128,7 @@ async def _response_for_router(
         confidence=normalized["confidence"],
         rationale=normalized["rationale"],
         arguments=normalized["arguments"],
+        attachments=attachments,
         router_model=router_model,
     )
 
@@ -139,22 +138,9 @@ async def _response_for_forced_tool(
     *,
     payload: IntentClassifyRequest,
     workspace: Workspace,
+    attachments: list[IntentAttachmentItem],
 ) -> IntentClassifyResponse:
     arguments: dict = {"prompt": payload.prompt.strip()}
-    if payload.attached.dataset_id:
-        arguments["dataset_id"] = str(payload.attached.dataset_id)
-    if payload.attached.image_id:
-        arguments["image_id"] = str(payload.attached.image_id)
-    if payload.attached.file_id and not payload.attached.dataset_id and not payload.attached.image_id:
-        await _ensure_file_in_workspace(
-            db, workspace_id=workspace.id, file_id=payload.attached.file_id
-        )
-        return _clarification_response(
-            question="PDF reading is not enabled yet. The file is stored in this workspace, but I cannot summarize or analyze PDFs in chat yet.",
-            rationale="A storage-only PDF/research file was attached.",
-            router_model=None,
-            missing_inputs=["pdf_ingestion"],
-        )
     return await _validated_response(
         db,
         workspace=workspace,
@@ -163,6 +149,7 @@ async def _response_for_forced_tool(
         confidence=IntentConfidence.HIGH,
         rationale="Manual tool override.",
         arguments=arguments,
+        attachments=attachments,
         router_model=None,
     )
 
@@ -176,6 +163,7 @@ async def _validated_response(
     confidence: IntentConfidence,
     rationale: str,
     arguments: dict,
+    attachments: list[IntentAttachmentItem],
     router_model: str | None,
 ) -> IntentClassifyResponse:
     if confidence == IntentConfidence.LOW and tool != IntentTool.ASK_CLARIFICATION:
@@ -202,7 +190,20 @@ async def _validated_response(
         )
 
     if tool == IntentTool.DATASET_EXPLORER:
-        dataset_id = payload.attached.dataset_id or _uuid_or_none(arguments.get("dataset_id"))
+        dataset_attachments = [item for item in attachments if item.type == IntentAttachmentType.DATASET]
+        if len(dataset_attachments) > 1:
+            return _clarification_response(
+                question="You attached multiple datasets. Which one should Dataset Explorer analyze?",
+                rationale=rationale,
+                router_model=router_model,
+                missing_inputs=["dataset_selection"],
+            )
+        dataset_id = (
+            dataset_attachments[0].id
+            if dataset_attachments
+            else payload.attached.dataset_id
+            or _uuid_or_none(arguments.get("dataset_id"))
+        )
         if dataset_id is None:
             return _clarification_response(
                 question="This looks like a dataset request. Please attach or select a dataset before I run Dataset Explorer.",
@@ -218,21 +219,25 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.DATASET_EXPLORER.value,
                 prompt=prompt,
-                options={"dataset_id": str(dataset_id)},
+                options={"dataset_id": str(dataset_id), "dataset_ids": [str(dataset_id)]},
             ),
             router_model=router_model,
         )
 
     if tool == IntentTool.IMAGING_ASSISTANT:
+        image_attachments = [item for item in attachments if item.type == IntentAttachmentType.IMAGE]
+        image_ids = [item.id for item in image_attachments]
         image_id = payload.attached.image_id or _uuid_or_none(arguments.get("image_id"))
-        if image_id is None:
+        if image_id and image_id not in image_ids:
+            await _ensure_image_in_workspace(db, workspace_id=workspace.id, image_id=image_id)
+            image_ids = [image_id]
+        if not image_ids:
             return _clarification_response(
                 question="This looks like an image request. Please attach or select an image before I run Imaging Assistant.",
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["image"],
             )
-        await _ensure_image_in_workspace(db, workspace_id=workspace.id, image_id=image_id)
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
@@ -240,7 +245,33 @@ async def _validated_response(
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.IMAGING_ASSISTANT.value,
                 prompt=prompt,
-                options={"image_id": str(image_id)},
+                options={"image_ids": [str(image_id) for image_id in image_ids]},
+            ),
+            router_model=router_model,
+        )
+
+    if tool == IntentTool.PDF_INTELLIGENCE:
+        pdf_attachments = [item for item in attachments if item.type == IntentAttachmentType.PDF]
+        file_ids = [item.id for item in pdf_attachments]
+        file_id = payload.attached.file_id or _uuid_or_none(arguments.get("file_id"))
+        if file_id and file_id not in file_ids:
+            await _ensure_pdf_in_workspace(db, workspace_id=workspace.id, file_id=file_id)
+            file_ids = [file_id]
+        if not file_ids:
+            return _clarification_response(
+                question="Please attach one or more PDFs before I run PDF Intelligence.",
+                rationale=rationale,
+                router_model=router_model,
+                missing_inputs=["pdf"],
+            )
+        return IntentClassifyResponse(
+            intent=tool,
+            confidence=confidence,
+            rationale=rationale,
+            suggested_run=IntentRunRequest(
+                mode=AgentRunMode.PDF_INTELLIGENCE.value,
+                prompt=prompt,
+                options={"file_ids": [str(file_id) for file_id in file_ids]},
             ),
             router_model=router_model,
         )
@@ -389,6 +420,125 @@ async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspa
     return workspace
 
 
+async def _validated_attachments(
+    db: AsyncSession,
+    *,
+    payload: IntentClassifyRequest,
+    workspace_id: UUID,
+    settings: Settings,
+) -> list[IntentAttachmentItem]:
+    attachments = list(payload.attached.attachments)
+    if not attachments:
+        attachments = await _legacy_attachment_items(db, payload=payload, workspace_id=workspace_id)
+    if len(attachments) > settings.chat_attachment_max_count:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Too many attachments. Maximum is {settings.chat_attachment_max_count}.",
+        )
+    total_size = sum(item.size_bytes for item in attachments)
+    if total_size > settings.chat_attachment_max_total_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Attached files exceed the total upload size limit.",
+        )
+    for attachment in attachments:
+        if attachment.type == IntentAttachmentType.DATASET:
+            await _ensure_dataset_in_workspace(
+                db, workspace_id=workspace_id, dataset_id=attachment.id
+            )
+        elif attachment.type == IntentAttachmentType.IMAGE:
+            await _ensure_image_in_workspace(db, workspace_id=workspace_id, image_id=attachment.id)
+        elif attachment.type == IntentAttachmentType.PDF:
+            await _ensure_pdf_in_workspace(db, workspace_id=workspace_id, file_id=attachment.id)
+        else:
+            await _ensure_file_in_workspace(db, workspace_id=workspace_id, file_id=attachment.id)
+    return attachments
+
+
+async def _legacy_attachment_items(
+    db: AsyncSession,
+    *,
+    payload: IntentClassifyRequest,
+    workspace_id: UUID,
+) -> list[IntentAttachmentItem]:
+    if payload.attached.dataset_id:
+        result = await db.execute(
+            select(Dataset, File)
+            .join(File, Dataset.file_id == File.id)
+            .where(Dataset.id == payload.attached.dataset_id)
+        )
+        row = result.one_or_none()
+        if row is None or row[1].workspace_id != workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+        dataset, file_record = row
+        return [
+            IntentAttachmentItem(
+                id=dataset.id,
+                type=IntentAttachmentType.DATASET,
+                filename=str(dataset.schema_json.get("filename") or "dataset"),
+                mime=file_record.mime,
+                size_bytes=file_record.size_bytes,
+                file_id=file_record.id,
+            )
+        ]
+    if payload.attached.image_id:
+        result = await db.execute(
+            select(Image, File)
+            .join(File, Image.file_id == File.id)
+            .where(Image.id == payload.attached.image_id)
+        )
+        row = result.one_or_none()
+        if row is None or row[1].workspace_id != workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+        image, file_record = row
+        return [
+            IntentAttachmentItem(
+                id=image.id,
+                type=IntentAttachmentType.IMAGE,
+                filename=str(image.metadata_json.get("filename") or "image"),
+                mime=file_record.mime,
+                size_bytes=file_record.size_bytes,
+                file_id=file_record.id,
+            )
+        ]
+    if payload.attached.file_id:
+        file_record = await db.get(File, payload.attached.file_id)
+        if file_record is None or file_record.workspace_id != workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+        return [
+            IntentAttachmentItem(
+                id=file_record.id,
+                type=IntentAttachmentType.PDF
+                if file_record.mime == "application/pdf"
+                else IntentAttachmentType.OTHER,
+                filename=_filename_from_storage_uri(file_record.storage_uri),
+                mime=file_record.mime,
+                size_bytes=file_record.size_bytes,
+                file_id=file_record.id,
+            )
+        ]
+    return []
+
+
+def _router_prompt_with_attachment_metadata(
+    prompt: str, attachments: list[IntentAttachmentItem]
+) -> str:
+    if not attachments:
+        return prompt
+    metadata = [
+        {
+            "id": str(item.id),
+            "type": item.type.value,
+            "filename": item.filename,
+            "mime": item.mime,
+            "size_bytes": item.size_bytes,
+            "file_id": str(item.file_id) if item.file_id else None,
+        }
+        for item in attachments
+    ]
+    return f"{prompt.strip()}\n\nAttached file metadata only, no file contents:\n{metadata}"
+
+
 async def _ensure_dataset_in_workspace(
     db: AsyncSession, *, workspace_id: UUID, dataset_id: UUID
 ) -> None:
@@ -417,12 +567,29 @@ async def _ensure_file_in_workspace(db: AsyncSession, *, workspace_id: UUID, fil
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
 
+async def _ensure_pdf_in_workspace(db: AsyncSession, *, workspace_id: UUID, file_id: UUID) -> None:
+    file_record = await db.get(File, file_id)
+    if (
+        file_record is None
+        or file_record.workspace_id != workspace_id
+        or file_record.kind != FileKind.RESEARCH_FILE
+        or file_record.mime not in {"application/pdf", "application/octet-stream"}
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PDF not found")
+
+
+def _filename_from_storage_uri(storage_uri: str) -> str:
+    name = storage_uri.rsplit("/", 1)[-1]
+    parts = name.split("-", 1)
+    return parts[1] if len(parts) == 2 else name
+
+
 def _uuid_or_none(value: object) -> UUID | None:
     if value is None:
         return None
     try:
         return UUID(str(value))
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 

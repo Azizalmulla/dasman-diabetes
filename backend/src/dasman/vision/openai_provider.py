@@ -28,23 +28,33 @@ class OpenAIVisionProvider:
         mime: str,
         prompt: str,
     ) -> VisionCompletion:
+        return await self.analyze_images(model=model, images=[(image_path, mime)], prompt=prompt)
+
+    async def analyze_images(
+        self,
+        *,
+        model: str,
+        images: list[tuple[Path, str]],
+        prompt: str,
+    ) -> VisionCompletion:
         try:
             self.settings.validate_vision_runtime()
         except RuntimeError as exc:
             raise LLMConfigurationError(str(exc)) from exc
 
-        encoded_image = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        encoded_images = [
+            (base64.b64encode(image_path.read_bytes()).decode("ascii"), mime)
+            for image_path, mime in images
+        ]
         if _uses_responses_api(model):
             return await self._analyze_with_responses_api(
                 model=model,
-                encoded_image=encoded_image,
-                mime=mime,
+                encoded_images=encoded_images,
                 prompt=prompt,
             )
         return await self._analyze_with_chat_completions(
             model=model,
-            encoded_image=encoded_image,
-            mime=mime,
+            encoded_images=encoded_images,
             prompt=prompt,
         )
 
@@ -52,22 +62,23 @@ class OpenAIVisionProvider:
         self,
         *,
         model: str,
-        encoded_image: str,
-        mime: str,
+        encoded_images: list[tuple[str, str]],
         prompt: str,
     ) -> VisionCompletion:
+        content: list[dict] = [{"type": "text", "text": prompt}]
+        for encoded_image, mime in encoded_images:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{encoded_image}"},
+                }
+            )
         payload = {
             "model": model,
             "messages": [
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:{mime};base64,{encoded_image}"},
-                        },
-                    ],
+                    "content": content,
                 }
             ],
             "response_format": {"type": "json_object"},
@@ -104,23 +115,24 @@ class OpenAIVisionProvider:
         self,
         *,
         model: str,
-        encoded_image: str,
-        mime: str,
+        encoded_images: list[tuple[str, str]],
         prompt: str,
     ) -> VisionCompletion:
+        content: list[dict] = [{"type": "input_text", "text": prompt}]
+        for encoded_image, mime in encoded_images:
+            content.append(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{mime};base64,{encoded_image}",
+                    "detail": "high",
+                }
+            )
         payload = {
             "model": model,
             "input": [
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "input_text", "text": prompt},
-                        {
-                            "type": "input_image",
-                            "image_url": f"data:{mime};base64,{encoded_image}",
-                            "detail": "high",
-                        },
-                    ],
+                    "content": content,
                 }
             ],
             "reasoning": {"effort": self.settings.openai_reasoning_effort_vision},

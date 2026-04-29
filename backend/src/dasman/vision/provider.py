@@ -23,3 +23,12 @@ class VisionProvider(Protocol):
         prompt: str,
     ) -> VisionCompletion:
         """Return structured visual-analysis JSON for one uploaded image."""
+
+    async def analyze_images(
+        self,
+        *,
+        model: str,
+        images: list[tuple[Path, str]],
+        prompt: str,
+    ) -> VisionCompletion:
+        """Return structured visual-analysis JSON for one or more uploaded images."""

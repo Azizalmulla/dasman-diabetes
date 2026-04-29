@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 
@@ -26,6 +27,13 @@ class LLMCompletion:
     output_tokens: int = 0
 
 
+@dataclass(frozen=True)
+class LLMFileInput:
+    path: Path
+    filename: str
+    mime: str
+
+
 class LLMProvider(Protocol):
     async def complete(
         self,
@@ -36,3 +44,14 @@ class LLMProvider(Protocol):
         temperature: float = 0.2,
     ) -> LLMCompletion:
         """Return a model completion. All vendor calls must go through this method."""
+
+    async def complete_with_files(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput],
+        response_format: str | None = None,
+    ) -> LLMCompletion:
+        """Return a model completion with explicit file inputs."""

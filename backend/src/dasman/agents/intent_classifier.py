@@ -19,6 +19,7 @@ TEXT_WORKFLOW_TOOLS = {
 RUNNABLE_WORKFLOW_TOOLS = TEXT_WORKFLOW_TOOLS | {
     IntentTool.DATASET_EXPLORER,
     IntentTool.IMAGING_ASSISTANT,
+    IntentTool.PDF_INTELLIGENCE,
 }
 
 ALLOWED_TOOLS = RUNNABLE_WORKFLOW_TOOLS | {
@@ -143,6 +144,8 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
         normalized_args["dataset_id"] = _arg_string(arguments, "dataset_id")
     elif tool == IntentTool.IMAGING_ASSISTANT:
         normalized_args["image_id"] = _arg_string(arguments, "image_id")
+    elif tool == IntentTool.PDF_INTELLIGENCE:
+        normalized_args["file_id"] = _arg_string(arguments, "file_id")
     elif tool == IntentTool.ASK_CLARIFICATION:
         normalized_args["question"] = (
             _arg_string(arguments, "question")

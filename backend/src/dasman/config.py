@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     dataset_max_upload_bytes: int = 25 * 1024 * 1024
     image_max_upload_bytes: int = 15 * 1024 * 1024
     research_file_max_upload_bytes: int = 25 * 1024 * 1024
+    chat_attachment_max_count: int = 5
+    chat_attachment_max_total_bytes: int = 50 * 1024 * 1024
 
     def validate_runtime_security(self) -> None:
         self._validate_required_runtime_config()
@@ -123,6 +125,10 @@ class Settings(BaseSettings):
             raise RuntimeError("IMAGE_MAX_UPLOAD_BYTES must be greater than zero")
         if self.research_file_max_upload_bytes <= 0:
             raise RuntimeError("RESEARCH_FILE_MAX_UPLOAD_BYTES must be greater than zero")
+        if self.chat_attachment_max_count <= 0:
+            raise RuntimeError("CHAT_ATTACHMENT_MAX_COUNT must be greater than zero")
+        if self.chat_attachment_max_total_bytes <= 0:
+            raise RuntimeError("CHAT_ATTACHMENT_MAX_TOTAL_BYTES must be greater than zero")
         for name, value in {
             "OPENAI_TIMEOUT_ROUTER_SECONDS": self.openai_timeout_router_seconds,
             "OPENAI_TIMEOUT_MAIN_SECONDS": self.openai_timeout_main_seconds,

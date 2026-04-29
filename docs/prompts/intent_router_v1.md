@@ -41,8 +41,13 @@ Available workflow tools:
   },
   {
     "name": "imaging_assistant",
-    "description": "Review an uploaded image. Requires a valid image_id selected by the user.",
+    "description": "Review one or more uploaded images. Requires valid image attachment ids selected by the user.",
     "arguments": {"prompt": "string", "image_id": "uuid"}
+  },
+  {
+    "name": "pdf_intelligence",
+    "description": "Summarize, extract claims, and produce research notes from one or more explicitly attached PDFs.",
+    "arguments": {"prompt": "string", "file_id": "uuid"}
   },
   {
     "name": "ask_clarification",
@@ -72,9 +77,12 @@ Rules:
 - Choose exactly one workflow tool.
 - Do not propose multi-tool chains.
 - Do not execute tools.
-- Do not invent dataset_id or image_id.
+- Do not invent dataset_id, image_id, or file_id.
+- Attachment metadata may be present in the user message; never assume access to file contents.
 - Use `ask_clarification` when confidence is low or the request is too ambiguous.
 - For dataset or image requests without an explicit selected id, still propose the appropriate tool; the backend will ask for the missing attachment.
+- For PDF, paper, report, uploaded document, or summarize-attached-PDF requests, propose `pdf_intelligence`; the backend will require explicit PDF attachments.
+- For mixed attachment types and an unclear prompt, use `ask_clarification`.
 - Keep rationale short and generic. Do not quote sensitive user text.
 - Prefer text workflows for text-only requests:
   - creative ideas, hypotheses, mechanisms -> `discovery_lab`
@@ -84,3 +92,4 @@ Rules:
   - report, proposal, abstract, executive summary, write-up -> `report_builder`
   - dataset, CSV, columns, uploaded table -> `dataset_explorer`
   - image, scan, photo, retina image, uploaded PNG/JPEG -> `imaging_assistant`
+  - attached PDF, paper, report, manuscript, document summary, extract claims -> `pdf_intelligence`

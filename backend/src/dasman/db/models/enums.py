@@ -65,6 +65,7 @@ class AgentRunMode(StrEnum):
     NOVELTY_RADAR = "novelty_radar"
     DATASET_EXPLORER = "dataset_explorer"
     IMAGING_ASSISTANT = "imaging_assistant"
+    PDF_INTELLIGENCE = "pdf_intelligence"
     EXPERIMENT_DESIGNER = "experiment_designer"
     REPORT_BUILDER = "report_builder"
 

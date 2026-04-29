@@ -19,6 +19,7 @@ from dasman.agents.orchestrator import (
     ImagingAssistantOrchestrator,
     LiteratureIntelligenceOrchestrator,
     NoveltyRadarOrchestrator,
+    PDFIntelligenceOrchestrator,
     ReportBuilderOrchestrator,
     render_dataset_markdown,
     render_discovery_markdown,
@@ -26,6 +27,7 @@ from dasman.agents.orchestrator import (
     render_imaging_markdown,
     render_literature_markdown,
     render_novelty_markdown,
+    render_pdf_markdown,
     render_report_markdown,
 )
 from dasman.config import Settings, get_settings
@@ -37,6 +39,7 @@ from dasman.db.models.content import Dataset, File, Image, Message, Report
 from dasman.db.models.enums import (
     AgentRunMode,
     DatasetStatus,
+    FileKind,
     MessageRole,
     ReportKind,
     ReportStatus,
@@ -201,14 +204,15 @@ async def create_agent_run(
         AgentRunMode.REPORT_BUILDER,
         AgentRunMode.DATASET_EXPLORER,
         AgentRunMode.IMAGING_ASSISTANT,
+        AgentRunMode.PDF_INTELLIGENCE,
     }
     if payload.mode not in supported_modes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "Only Discovery Lab, Literature Intelligence, Novelty Radar, "
-                "Experiment Designer, Report Builder, Dataset Explorer, and Imaging Assistant "
-                "runs are supported"
+                "Experiment Designer, Report Builder, Dataset Explorer, Imaging Assistant, "
+                "and PDF Intelligence runs are supported"
             ),
         )
     if len(payload.prompt.strip()) > settings.max_agent_prompt_chars:
@@ -217,10 +221,18 @@ async def create_agent_run(
             detail=f"Prompt exceeds the configured limit of {settings.max_agent_prompt_chars} characters",
         )
     if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
-        await _validate_image_reference_for_payload(
+        await _validate_image_references_for_payload(
             db,
             workspace_id=workspace_id,
             payload=payload,
+            settings=settings,
+        )
+    if payload.mode == AgentRunMode.PDF_INTELLIGENCE:
+        await _validate_pdf_references_for_payload(
+            db,
+            workspace_id=workspace_id,
+            payload=payload,
+            settings=settings,
         )
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
@@ -317,6 +329,8 @@ async def create_agent_run(
         if payload.mode == AgentRunMode.DATASET_EXPLORER
         else ImagingAssistantOrchestrator(context)
         if payload.mode == AgentRunMode.IMAGING_ASSISTANT
+        else PDFIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.PDF_INTELLIGENCE
         else ReportBuilderOrchestrator(context)
         if payload.mode == AgentRunMode.REPORT_BUILDER
         else ExperimentDesignerOrchestrator(context)
@@ -341,7 +355,7 @@ async def create_agent_run(
             )
             content_md = render_dataset_markdown(final_output)
         elif payload.mode == AgentRunMode.IMAGING_ASSISTANT:
-            image_payload = await _image_payload_for_agent_run(
+            image_payload = await _image_payloads_for_agent_run(
                 db,
                 workspace_id=workspace_id,
                 payload=payload,
@@ -352,6 +366,19 @@ async def create_agent_run(
                 image_payload=image_payload,
             )
             content_md = render_imaging_markdown(final_output)
+        elif payload.mode == AgentRunMode.PDF_INTELLIGENCE:
+            pdf_payloads = await _pdf_payloads_for_agent_run(
+                db,
+                workspace_id=workspace_id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                pdf_payloads=pdf_payloads,
+            )
+            content_md = render_pdf_markdown(final_output)
         elif payload.mode == AgentRunMode.REPORT_BUILDER:
             source_content = await _report_source_content_for_payload(
                 db,
@@ -501,6 +528,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
         return "dataset_explorer"
     if mode == AgentRunMode.IMAGING_ASSISTANT:
         return "imaging_assistant"
+    if mode == AgentRunMode.PDF_INTELLIGENCE:
+        return "pdf_intelligence"
     return "discovery_lab"
 
 
@@ -517,6 +546,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
         return "dataset_explorer_phase_3a"
     if mode == AgentRunMode.IMAGING_ASSISTANT:
         return "imaging_assistant_phase_4a"
+    if mode == AgentRunMode.PDF_INTELLIGENCE:
+        return "pdf_intelligence_phase_attachments"
     return "discovery_lab_phase_2c"
 
 
@@ -533,6 +564,8 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
         return "Phase 3A Dataset Explorer profile-only interpretation."
     if mode == AgentRunMode.IMAGING_ASSISTANT:
         return "Phase 4A Imaging Assistant visual observations only; not diagnostic."
+    if mode == AgentRunMode.PDF_INTELLIGENCE:
+        return "PDF Intelligence uses explicit attached PDFs through GPT-5.5 Responses API file input."
     return "Phase 2C creative Discovery Lab intelligence foundation."
 
 
@@ -549,6 +582,8 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
         return "dataset_explorer"
     if mode == AgentRunMode.IMAGING_ASSISTANT:
         return "imaging"
+    if mode == AgentRunMode.PDF_INTELLIGENCE:
+        return "pdf_intelligence"
     return "discovery_lab"
 
 
@@ -558,6 +593,8 @@ def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
             "Imaging analysis could not be completed. Review the vision provider "
             "configuration and try again."
         )
+    if mode == AgentRunMode.PDF_INTELLIGENCE:
+        return "PDF Intelligence could not be completed. Check the PDF files and provider configuration."
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "Dataset Explorer could not be completed. Check the dataset profile and try again."
     return "Agent run could not be completed. Check configuration and try again."
@@ -598,9 +635,48 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
         )
         return {"dataset_id": str(dataset_id or "")}
     if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
-        image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
-        return {"image_id": str(image_id or "")}
+        return {"image_ids": ",".join(str(item) for item in _option_list(payload, "image_ids"))}
+    if payload.mode == AgentRunMode.PDF_INTELLIGENCE:
+        return {"file_ids": ",".join(str(item) for item in _option_list(payload, "file_ids"))}
     return {}
+
+
+def _option_list(payload: AgentRunCreateRequest, key: str) -> list:
+    if not isinstance(payload.options, dict):
+        return []
+    value = payload.options.get(key)
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _uuid_from_value(value: object, *, field_name: str) -> UUID:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid {field_name}",
+        ) from exc
+
+
+def _enforce_attachment_limits(*, count: int, total_size: int, settings: Settings) -> None:
+    if count > settings.chat_attachment_max_count:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Too many attachments. Maximum is {settings.chat_attachment_max_count}.",
+        )
+    if total_size > settings.chat_attachment_max_total_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Attached files exceed the total upload size limit.",
+        )
+
+
+def _filename_from_storage_uri(storage_uri: str) -> str:
+    name = storage_uri.rsplit("/", 1)[-1]
+    parts = name.split("-", 1)
+    return parts[1] if len(parts) == 2 else name
 
 
 def _literature_focus_for_payload(payload: AgentRunCreateRequest) -> str:
@@ -685,19 +761,25 @@ async def _dataset_profile_for_payload(
     workspace_id: UUID,
     payload: AgentRunCreateRequest,
 ) -> dict:
-    dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
+    dataset_ids = _option_list(payload, "dataset_ids")
+    if len(dataset_ids) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dataset Explorer can analyze one dataset at a time. Select one dataset.",
+        )
+    dataset_id = (
+        dataset_ids[0]
+        if dataset_ids
+        else payload.options.get("dataset_id")
+        if isinstance(payload.options, dict)
+        else None
+    )
     if not dataset_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Dataset Explorer requires options.dataset_id",
         )
-    try:
-        dataset_uuid = UUID(str(dataset_id))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid dataset_id",
-        ) from exc
+    dataset_uuid = _uuid_from_value(dataset_id, field_name="dataset_id")
 
     result = await db.execute(
         select(Dataset, File)
@@ -721,77 +803,130 @@ async def _dataset_profile_for_payload(
     return profile
 
 
-async def _image_payload_for_agent_run(
+async def _image_payloads_for_agent_run(
     db: AsyncSession,
     *,
     workspace_id: UUID,
     payload: AgentRunCreateRequest,
     settings: Settings,
-) -> dict:
-    image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
-    if not image_id:
+) -> list[dict]:
+    image_ids = _option_list(payload, "image_ids")
+    if not image_ids and isinstance(payload.options, dict) and payload.options.get("image_id"):
+        image_ids = [payload.options["image_id"]]
+    if not image_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Imaging Assistant requires options.image_id",
+            detail="Imaging Assistant requires options.image_ids",
         )
-    try:
-        image_uuid = UUID(str(image_id))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid image_id",
-        ) from exc
-
-    result = await db.execute(
-        select(Image, File).join(File, Image.file_id == File.id).where(Image.id == image_uuid)
-    )
-    row = result.one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
-    image, file_record = row
-    if file_record.workspace_id != workspace_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
-    return {
-        "image_id": str(image.id),
-        "file_id": str(file_record.id),
-        "mime": file_record.mime,
-        "metadata": image.metadata_json,
-        "local_path": local_path_from_storage_uri(
-            storage_root=settings.local_storage_root,
-            storage_uri=file_record.storage_uri,
-        ),
-    }
+    payloads: list[dict] = []
+    for image_id in image_ids:
+        image_uuid = _uuid_from_value(image_id, field_name="image_id")
+        result = await db.execute(
+            select(Image, File).join(File, Image.file_id == File.id).where(Image.id == image_uuid)
+        )
+        row = result.one_or_none()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+        image, file_record = row
+        if file_record.workspace_id != workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+        payloads.append(
+            {
+                "image_id": str(image.id),
+                "file_id": str(file_record.id),
+                "mime": file_record.mime,
+                "metadata": image.metadata_json,
+                "local_path": local_path_from_storage_uri(
+                    storage_root=settings.local_storage_root,
+                    storage_uri=file_record.storage_uri,
+                ),
+            }
+        )
+    return payloads
 
 
-async def _validate_image_reference_for_payload(
+async def _pdf_payloads_for_agent_run(
     db: AsyncSession,
     *,
     workspace_id: UUID,
     payload: AgentRunCreateRequest,
-) -> None:
-    image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
-    if not image_id:
+    settings: Settings,
+) -> list[dict]:
+    file_ids = _option_list(payload, "file_ids")
+    if not file_ids and isinstance(payload.options, dict) and payload.options.get("file_id"):
+        file_ids = [payload.options["file_id"]]
+    if not file_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Imaging Assistant requires options.image_id",
+            detail="PDF Intelligence requires options.file_ids",
         )
-    try:
-        image_uuid = UUID(str(image_id))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid image_id",
-        ) from exc
+    payloads: list[dict] = []
+    for file_id in file_ids:
+        file_uuid = _uuid_from_value(file_id, field_name="file_id")
+        file_record = await db.get(File, file_uuid)
+        if (
+            file_record is None
+            or file_record.workspace_id != workspace_id
+            or file_record.kind != FileKind.RESEARCH_FILE
+            or file_record.mime not in {"application/pdf", "application/octet-stream"}
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PDF not found")
+        payloads.append(
+            {
+                "file_id": str(file_record.id),
+                "filename": _filename_from_storage_uri(file_record.storage_uri),
+                "mime": "application/pdf",
+                "size_bytes": file_record.size_bytes,
+                "local_path": local_path_from_storage_uri(
+                    storage_root=settings.local_storage_root,
+                    storage_uri=file_record.storage_uri,
+                ),
+            }
+        )
+    return payloads
 
-    result = await db.execute(
-        select(Image, File).join(File, Image.file_id == File.id).where(Image.id == image_uuid)
+
+async def _validate_image_references_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+) -> None:
+    image_payloads = await _image_payloads_for_agent_run(
+        db,
+        workspace_id=workspace_id,
+        payload=payload,
+        settings=settings,
     )
-    row = result.one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
-    _, file_record = row
-    if file_record.workspace_id != workspace_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    _enforce_attachment_limits(
+        count=len(image_payloads),
+        total_size=sum(
+            int(image_payload.get("metadata", {}).get("size_bytes") or 0)
+            for image_payload in image_payloads
+        ),
+        settings=settings,
+    )
+
+
+async def _validate_pdf_references_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+) -> None:
+    pdf_payloads = await _pdf_payloads_for_agent_run(
+        db,
+        workspace_id=workspace_id,
+        payload=payload,
+        settings=settings,
+    )
+    _enforce_attachment_limits(
+        count=len(pdf_payloads),
+        total_size=sum(int(item.get("size_bytes") or 0) for item in pdf_payloads),
+        settings=settings,
+    )
 
 
 @router.get("/agent-runs/{agent_run_id}", response_model=AgentRunResponse)

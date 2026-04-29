@@ -23,7 +23,7 @@ from dasman.evidence.adapters import (
 )
 from dasman.evidence.schema import EvidenceToolResult, ExternalEvidenceItem
 from dasman.llm.prompts import PromptRegistry, PromptTemplate
-from dasman.llm.provider import LLMMessage, LLMProviderError
+from dasman.llm.provider import LLMFileInput, LLMMessage, LLMProviderError
 from dasman.llm.registry import LLMRegistry
 from dasman.vision.provider import VisionProvider
 
@@ -95,6 +95,10 @@ DATASET_PROFILE_LIMITATION = (
 IMAGING_LIMITATION = (
     "Imaging Assistant produces research-support visual observations only. It is not diagnostic, "
     "does not establish a person-specific condition, and does not provide treatment advice."
+)
+PDF_LIMITATION = (
+    "PDF Intelligence uses direct model file input for explicit document analysis. It may miss "
+    "content, figures, tables, formatting details, or page-specific nuance; expert review is required."
 )
 logger = logging.getLogger("dasman.agents")
 
@@ -917,10 +921,13 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
         self,
         agent_run: AgentRun,
         *,
-        image_payload: dict[str, Any],
+        image_payload: dict[str, Any] | list[dict[str, Any]],
     ) -> dict[str, Any]:
         try:
-            await self._record_image_context_step(agent_run, image_payload=image_payload, ordinal=1)
+            image_payloads = image_payload if isinstance(image_payload, list) else [image_payload]
+            await self._record_image_context_step(
+                agent_run, image_payloads=image_payloads, ordinal=1
+            )
             if self.context.vision_provider is None:
                 raise RuntimeError("No vision provider is configured")
             prompt_template = self.context.prompts.get("imaging_analysis")
@@ -928,11 +935,11 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
                 agent_run,
                 ordinal=2,
                 prompt_template=prompt_template,
-                image_payload=image_payload,
+                image_payloads=image_payloads,
             )
             final_output = _normalize_imaging_output(
                 vision_output,
-                image_payload=image_payload,
+                image_payloads=image_payloads,
             )
             safety_output = await self._run_llm_step(
                 agent_run,
@@ -960,23 +967,27 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
         self,
         agent_run: AgentRun,
         *,
-        image_payload: dict[str, Any],
+        image_payloads: list[dict[str, Any]],
         ordinal: int,
     ) -> None:
         now = datetime.now(UTC)
+        image_metadata = [
+            {
+                "image_id": image_payload.get("image_id"),
+                "file_id": image_payload.get("file_id"),
+                "mime": image_payload.get("mime"),
+                "metadata": image_payload.get("metadata", {}),
+                "raw_image_bytes_included": False,
+            }
+            for image_payload in image_payloads
+        ]
         self.context.db.add(
             AgentStep(
                 agent_run_id=agent_run.id,
                 ordinal=ordinal,
                 agent_name="image_context",
-                input_json={"image_id": image_payload.get("image_id")},
-                output_json={
-                    "image_id": image_payload.get("image_id"),
-                    "file_id": image_payload.get("file_id"),
-                    "mime": image_payload.get("mime"),
-                    "metadata": image_payload.get("metadata", {}),
-                    "raw_image_bytes_included": False,
-                },
+                input_json={"image_ids": [item["image_id"] for item in image_metadata]},
+                output_json={"images": image_metadata},
                 status=StepStatus.SUCCEEDED,
                 started_at=now,
                 finished_at=now,
@@ -990,7 +1001,7 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
         *,
         ordinal: int,
         prompt_template: PromptTemplate,
-        image_payload: dict[str, Any],
+        image_payloads: list[dict[str, Any]],
     ) -> dict[str, Any]:
         started_at = datetime.now(UTC)
         step = AgentStep(
@@ -998,8 +1009,8 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
             ordinal=ordinal,
             agent_name="vision_analysis",
             input_json={
-                "image_id": image_payload.get("image_id"),
-                "mime": image_payload.get("mime"),
+                "image_ids": [image_payload.get("image_id") for image_payload in image_payloads],
+                "mime_types": [image_payload.get("mime") for image_payload in image_payloads],
                 "prompt_name": prompt_template.name,
                 "raw_image_bytes_in_step_input": False,
             },
@@ -1011,10 +1022,12 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
         self.context.db.add(step)
         await self.context.db.flush()
         try:
-            completion = await self.context.vision_provider.analyze_image(
+            completion = await self.context.vision_provider.analyze_images(
                 model=self.context.settings.openai_model_vision,
-                image_path=image_payload["local_path"],
-                mime=image_payload["mime"],
+                images=[
+                    (image_payload["local_path"], image_payload["mime"])
+                    for image_payload in image_payloads
+                ],
                 prompt=prompt_template.template,
             )
             output = _loads_json_object(completion.content)
@@ -1023,11 +1036,156 @@ class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
                 "vision_step_failed",
                 extra={
                     "agent_run_id": str(agent_run.id),
-                    "image_id": image_payload.get("image_id"),
+                    "image_ids": [image_payload.get("image_id") for image_payload in image_payloads],
                 },
             )
             step.status = StepStatus.FAILED
             step.error = "Vision analysis could not be completed. Review provider configuration."
+            step.finished_at = datetime.now(UTC)
+            raise
+        step.output_json = output
+        step.status = StepStatus.SUCCEEDED
+        step.finished_at = datetime.now(UTC)
+        agent_run.input_tokens += completion.input_tokens
+        agent_run.output_tokens += completion.output_tokens
+        agent_run.model_used = completion.model
+        return output
+
+
+class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        prompt: str,
+        pdf_payloads: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        try:
+            await self._record_pdf_context_step(agent_run, pdf_payloads=pdf_payloads, ordinal=1)
+            pdf_output = await self._run_pdf_step(
+                agent_run,
+                ordinal=2,
+                prompt=prompt,
+                pdf_payloads=pdf_payloads,
+            )
+            final_output = _normalize_pdf_output(pdf_output, pdf_payloads=pdf_payloads)
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=[],
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=4)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    async def _record_pdf_context_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        pdf_payloads: list[dict[str, Any]],
+        ordinal: int,
+    ) -> None:
+        now = datetime.now(UTC)
+        self.context.db.add(
+            AgentStep(
+                agent_run_id=agent_run.id,
+                ordinal=ordinal,
+                agent_name="pdf_context",
+                input_json={"file_ids": [pdf.get("file_id") for pdf in pdf_payloads]},
+                output_json={
+                    "files": [
+                        {
+                            "file_id": pdf.get("file_id"),
+                            "filename": pdf.get("filename"),
+                            "mime": pdf.get("mime"),
+                            "size_bytes": pdf.get("size_bytes"),
+                            "raw_file_contents_included": False,
+                        }
+                        for pdf in pdf_payloads
+                    ]
+                },
+                status=StepStatus.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        await self.context.db.flush()
+
+    async def _run_pdf_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        ordinal: int,
+        prompt: str,
+        pdf_payloads: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        prompt_template = self.context.prompts.get("pdf_intelligence")
+        started_at = datetime.now(UTC)
+        step = AgentStep(
+            agent_run_id=agent_run.id,
+            ordinal=ordinal,
+            agent_name="pdf_intelligence",
+            input_json={
+                "prompt": prompt,
+                "files": [
+                    {
+                        "file_id": pdf.get("file_id"),
+                        "filename": pdf.get("filename"),
+                        "mime": pdf.get("mime"),
+                        "size_bytes": pdf.get("size_bytes"),
+                    }
+                    for pdf in pdf_payloads
+                ],
+                "raw_file_contents_in_step_input": False,
+            },
+            status=StepStatus.RUNNING,
+            prompt_name=prompt_template.name,
+            prompt_version=prompt_template.version,
+            started_at=started_at,
+        )
+        self.context.db.add(step)
+        await self.context.db.flush()
+        try:
+            completion = await self.context.llm.provider.complete_with_files(
+                model=self.context.llm.models.main,
+                system_prompt=prompt_template.template,
+                user_prompt=json.dumps(
+                    {
+                        "prompt": prompt,
+                        "filenames": [pdf.get("filename") for pdf in pdf_payloads],
+                    }
+                ),
+                files=[
+                    LLMFileInput(
+                        path=pdf["local_path"],
+                        filename=str(pdf.get("filename") or "document.pdf"),
+                        mime=str(pdf.get("mime") or "application/pdf"),
+                    )
+                    for pdf in pdf_payloads
+                ],
+                response_format="json",
+            )
+            output = _loads_json_object(completion.content)
+        except Exception:
+            logger.exception(
+                "pdf_intelligence_step_failed",
+                extra={"agent_run_id": str(agent_run.id)},
+            )
+            step.status = StepStatus.FAILED
+            step.error = "PDF analysis could not be completed. Review provider configuration."
             step.finished_at = datetime.now(UTC)
             raise
         step.output_json = output
@@ -2137,10 +2295,12 @@ def _normalize_dataset_output(
 def _normalize_imaging_output(
     output: dict[str, Any],
     *,
-    image_payload: dict[str, Any],
+    image_payloads: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    first_image = image_payloads[0] if image_payloads else {}
     normalized = {
-        "image_id": image_payload.get("image_id"),
+        "image_id": first_image.get("image_id"),
+        "image_ids": [image_payload.get("image_id") for image_payload in image_payloads],
         "image_quality": _safe_imaging_text(
             output.get("image_quality") or "Image quality requires review."
         ),
@@ -2154,9 +2314,14 @@ def _normalize_imaging_output(
         "suggested_review_points": _safe_imaging_list(output.get("suggested_review_points")),
         "cannot_determine": _safe_imaging_list(output.get("cannot_determine")),
         "image_metadata": {
-            "mime": image_payload.get("mime"),
-            "filename": image_payload.get("metadata", {}).get("filename"),
-            "size_bytes": image_payload.get("metadata", {}).get("size_bytes"),
+            "images": [
+                {
+                    "mime": image_payload.get("mime"),
+                    "filename": image_payload.get("metadata", {}).get("filename"),
+                    "size_bytes": image_payload.get("metadata", {}).get("size_bytes"),
+                }
+                for image_payload in image_payloads
+            ],
             "raw_image_bytes_included": False,
         },
     }
@@ -2169,6 +2334,37 @@ def _normalize_imaging_output(
         normalized["cannot_determine"] = [
             "A diagnostic conclusion, person-specific condition, and care plan cannot be "
             "determined from this tool."
+        ]
+    return _sanitize_unapproved_source_claims(normalized, evidence_items=[])
+
+
+def _normalize_pdf_output(
+    output: dict[str, Any],
+    *,
+    pdf_payloads: list[dict[str, Any]],
+) -> dict[str, Any]:
+    filenames = [str(pdf.get("filename") or "document.pdf") for pdf in pdf_payloads]
+    normalized = {
+        "document_summary": str(output.get("document_summary") or "").strip(),
+        "key_claims": _string_list(output.get("key_claims")),
+        "methods_or_context": str(output.get("methods_or_context") or "").strip(),
+        "important_findings": _string_list(output.get("important_findings")),
+        "limitations": _string_list(output.get("limitations")),
+        "relevance_to_diabetes_research": _string_list(
+            output.get("relevance_to_diabetes_research")
+        ),
+        "possible_follow_up_questions": _string_list(output.get("possible_follow_up_questions")),
+        "safety_or_uncertainty_notes": _string_list(output.get("safety_or_uncertainty_notes")),
+        "file_names": filenames,
+        "file_count": len(filenames),
+        "raw_file_contents_logged": False,
+    }
+    if not normalized["document_summary"]:
+        normalized["document_summary"] = "No reliable document summary was returned."
+    normalized["limitations"].append(PDF_LIMITATION)
+    if not normalized["safety_or_uncertainty_notes"]:
+        normalized["safety_or_uncertainty_notes"] = [
+            "Direct PDF analysis may be incomplete and should be checked against the source files."
         ]
     return _sanitize_unapproved_source_claims(normalized, evidence_items=[])
 
@@ -2823,6 +3019,43 @@ def render_imaging_markdown(output: dict[str, Any]) -> str:
         "",
         "### Cannot Determine",
         *[f"- {item}" for item in output.get("cannot_determine", [])],
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+    ]
+    return "\n".join(lines)
+
+
+def render_pdf_markdown(output: dict[str, Any]) -> str:
+    lines = [
+        "## PDF Intelligence Result",
+        "",
+        "### Files",
+        *[f"- {item}" for item in output.get("file_names", [])],
+        "",
+        "### Document Summary",
+        output.get("document_summary", ""),
+        "",
+        "### Key Claims",
+        *[f"- {item}" for item in output.get("key_claims", [])],
+        "",
+        "### Methods or Context",
+        output.get("methods_or_context", ""),
+        "",
+        "### Important Findings",
+        *[f"- {item}" for item in output.get("important_findings", [])],
+        "",
+        "### Relevance to Diabetes Research",
+        *[f"- {item}" for item in output.get("relevance_to_diabetes_research", [])],
+        "",
+        "### Possible Follow-up Questions",
+        *[f"- {item}" for item in output.get("possible_follow_up_questions", [])],
+        "",
+        "### Limitations",
+        *[f"- {item}" for item in output.get("limitations", [])],
+        "",
+        "### Safety or Uncertainty Notes",
+        *[f"- {item}" for item in output.get("safety_or_uncertainty_notes", [])],
         "",
         "### Safety Review",
         *_render_safety_review(output.get("safety_review", {})),
