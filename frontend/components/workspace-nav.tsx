@@ -6,6 +6,7 @@ const modules = [
   { id: "literature", label: "Literature", href: "literature" },
   { id: "novelty", label: "Novelty", href: "novelty" },
   { id: "datasets", label: "Datasets", href: "datasets" },
+  { id: "imaging", label: "Imaging", href: "imaging" },
   { id: "experiment-design", label: "Experiments", href: "experiment-design" },
   { id: "reports", label: "Reports", href: "reports" },
 ];

@@ -15,12 +15,14 @@ from dasman.agents.orchestrator import (
     DatasetExplorerOrchestrator,
     DiscoveryLabOrchestrator,
     ExperimentDesignerOrchestrator,
+    ImagingAssistantOrchestrator,
     LiteratureIntelligenceOrchestrator,
     NoveltyRadarOrchestrator,
     ReportBuilderOrchestrator,
     render_dataset_markdown,
     render_discovery_markdown,
     render_experiment_markdown,
+    render_imaging_markdown,
     render_literature_markdown,
     render_novelty_markdown,
     render_report_markdown,
@@ -30,7 +32,7 @@ from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
 from dasman.db.models.agent import AgentRun, AgentStep, ToolCall
 from dasman.datasets.profiler import dataset_profile_for_llm
-from dasman.db.models.content import Dataset, File, Message, Report
+from dasman.db.models.content import Dataset, File, Image, Message, Report
 from dasman.db.models.enums import (
     AgentRunMode,
     DatasetStatus,
@@ -45,6 +47,9 @@ from dasman.db.session import get_db_session
 from dasman.evidence.adapters import ExternalEvidenceToolset, build_default_evidence_toolset
 from dasman.llm.prompts import PromptRegistry
 from dasman.llm.registry import LLMRegistry, build_llm_registry
+from dasman.storage.local import local_path_from_storage_uri
+from dasman.vision.provider import VisionProvider
+from dasman.vision.registry import build_vision_provider
 from dasman.schemas.agent_run import (
     AgentRunCreateRequest,
     AgentRunOut,
@@ -74,6 +79,10 @@ def get_evidence_toolset(settings: Settings = Depends(get_settings)) -> External
         ncbi_api_key=settings.ncbi_api_key,
         semantic_scholar_api_key=settings.semantic_scholar_api_key,
     )
+
+
+def get_vision_provider(settings: Settings = Depends(get_settings)) -> VisionProvider:
+    return build_vision_provider(settings)
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:
@@ -176,6 +185,7 @@ async def create_agent_run(
     llm_registry: LLMRegistry = Depends(get_llm_registry),
     prompt_registry: PromptRegistry = Depends(get_prompt_registry),
     evidence_toolset: ExternalEvidenceToolset = Depends(get_evidence_toolset),
+    vision_provider: VisionProvider = Depends(get_vision_provider),
 ) -> AgentRunResponse:
     workspace = await _get_workspace_or_404(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
@@ -186,14 +196,22 @@ async def create_agent_run(
         AgentRunMode.EXPERIMENT_DESIGNER,
         AgentRunMode.REPORT_BUILDER,
         AgentRunMode.DATASET_EXPLORER,
+        AgentRunMode.IMAGING_ASSISTANT,
     }
     if payload.mode not in supported_modes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "Only Discovery Lab, Literature Intelligence, Novelty Radar, "
-                "Experiment Designer, Report Builder, and Dataset Explorer runs are supported"
+                "Experiment Designer, Report Builder, Dataset Explorer, and Imaging Assistant "
+                "runs are supported"
             ),
+        )
+    if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
+        await _validate_image_reference_for_payload(
+            db,
+            workspace_id=workspace_id,
+            payload=payload,
         )
     workflow = _workflow_for_mode(payload.mode)
     model_profile = _model_profile_for_mode(payload.mode)
@@ -283,10 +301,13 @@ async def create_agent_run(
         prompts=prompt_registry,
         settings=settings,
         evidence_toolset=evidence_toolset,
+        vision_provider=vision_provider,
     )
     orchestrator = (
         DatasetExplorerOrchestrator(context)
         if payload.mode == AgentRunMode.DATASET_EXPLORER
+        else ImagingAssistantOrchestrator(context)
+        if payload.mode == AgentRunMode.IMAGING_ASSISTANT
         else ReportBuilderOrchestrator(context)
         if payload.mode == AgentRunMode.REPORT_BUILDER
         else ExperimentDesignerOrchestrator(context)
@@ -310,6 +331,18 @@ async def create_agent_run(
                 dataset_profile=dataset_profile,
             )
             content_md = render_dataset_markdown(final_output)
+        elif payload.mode == AgentRunMode.IMAGING_ASSISTANT:
+            image_payload = await _image_payload_for_agent_run(
+                db,
+                workspace_id=workspace_id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                image_payload=image_payload,
+            )
+            content_md = render_imaging_markdown(final_output)
         elif payload.mode == AgentRunMode.REPORT_BUILDER:
             source_content = await _report_source_content_for_payload(
                 db,
@@ -411,7 +444,7 @@ async def create_agent_run(
             await db.delete(saved_report)
             saved_report = None
         agent_run.status = RunStatus.FAILED
-        agent_run.error = str(exc)
+        agent_run.error = _safe_agent_run_error(payload.mode, exc)
         agent_run.finished_at = datetime.now(UTC)
         await write_audit_log(
             db,
@@ -449,6 +482,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
         return "report_builder"
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "dataset_explorer"
+    if mode == AgentRunMode.IMAGING_ASSISTANT:
+        return "imaging_assistant"
     return "discovery_lab"
 
 
@@ -463,6 +498,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
         return "report_builder_phase_2f"
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "dataset_explorer_phase_3a"
+    if mode == AgentRunMode.IMAGING_ASSISTANT:
+        return "imaging_assistant_phase_4a"
     return "discovery_lab_phase_2c"
 
 
@@ -477,6 +514,8 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
         return "Phase 2F Report Builder research draft generation."
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "Phase 3A Dataset Explorer profile-only interpretation."
+    if mode == AgentRunMode.IMAGING_ASSISTANT:
+        return "Phase 4A Imaging Assistant visual observations only; not diagnostic."
     return "Phase 2C creative Discovery Lab intelligence foundation."
 
 
@@ -491,7 +530,18 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
         return "report"
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "dataset_explorer"
+    if mode == AgentRunMode.IMAGING_ASSISTANT:
+        return "imaging"
     return "discovery_lab"
+
+
+def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
+    if mode == AgentRunMode.IMAGING_ASSISTANT:
+        return (
+            "Imaging analysis could not be completed. Review the vision provider "
+            "configuration and try again."
+        )
+    return str(exc)
 
 
 def _design_preference_for_payload(payload: AgentRunCreateRequest) -> str:
@@ -514,6 +564,9 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
     if payload.mode == AgentRunMode.DATASET_EXPLORER:
         dataset_id = payload.options.get("dataset_id") if isinstance(payload.options, dict) else None
         return {"dataset_id": str(dataset_id or "")}
+    if payload.mode == AgentRunMode.IMAGING_ASSISTANT:
+        image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
+        return {"image_id": str(image_id or "")}
     return {}
 
 
@@ -631,6 +684,79 @@ async def _dataset_profile_for_payload(
     profile["dataset_id"] = str(dataset.id)
     profile["file_id"] = str(file_record.id)
     return profile
+
+
+async def _image_payload_for_agent_run(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+) -> dict:
+    image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
+    if not image_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Imaging Assistant requires options.image_id",
+        )
+    try:
+        image_uuid = UUID(str(image_id))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image_id",
+        ) from exc
+
+    result = await db.execute(
+        select(Image, File).join(File, Image.file_id == File.id).where(Image.id == image_uuid)
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    image, file_record = row
+    if file_record.workspace_id != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    return {
+        "image_id": str(image.id),
+        "file_id": str(file_record.id),
+        "mime": file_record.mime,
+        "metadata": image.metadata_json,
+        "local_path": local_path_from_storage_uri(
+            storage_root=settings.local_storage_root,
+            storage_uri=file_record.storage_uri,
+        ),
+    }
+
+
+async def _validate_image_reference_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+) -> None:
+    image_id = payload.options.get("image_id") if isinstance(payload.options, dict) else None
+    if not image_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Imaging Assistant requires options.image_id",
+        )
+    try:
+        image_uuid = UUID(str(image_id))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image_id",
+        ) from exc
+
+    result = await db.execute(
+        select(Image, File).join(File, Image.file_id == File.id).where(Image.id == image_uuid)
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    _, file_record = row
+    if file_record.workspace_id != workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
 
 
 @router.get("/agent-runs/{agent_run_id}", response_model=AgentRunResponse)

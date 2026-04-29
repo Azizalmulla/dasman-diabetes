@@ -24,6 +24,7 @@ from dasman.evidence.schema import EvidenceToolResult, ExternalEvidenceItem
 from dasman.llm.prompts import PromptRegistry, PromptTemplate
 from dasman.llm.provider import LLMMessage, LLMProviderError
 from dasman.llm.registry import LLMRegistry
+from dasman.vision.provider import VisionProvider
 
 CITATION_LIKE_PATTERNS = [
     re.compile(r"\bPMID\s*:?\s*\d+\b", re.IGNORECASE),
@@ -90,6 +91,10 @@ DATASET_PROFILE_LIMITATION = (
     "Dataset profiling summarizes structure and quality only; it is not proof of statistical "
     "relationships, causality, clinical validity, or patient-specific conclusions."
 )
+IMAGING_LIMITATION = (
+    "Imaging Assistant produces research-support visual observations only. It is not diagnostic, "
+    "does not establish a person-specific condition, and does not provide treatment advice."
+)
 
 
 @dataclass
@@ -101,6 +106,7 @@ class AgentContext:
     prompts: PromptRegistry
     settings: Settings
     evidence_toolset: ExternalEvidenceToolset | None = None
+    vision_provider: VisionProvider | None = None
 
 
 class DiscoveryLabOrchestrator:
@@ -886,6 +892,126 @@ class DatasetExplorerOrchestrator(DiscoveryLabOrchestrator):
             )
         )
         await self.context.db.flush()
+
+
+class ImagingAssistantOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        image_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            await self._record_image_context_step(agent_run, image_payload=image_payload, ordinal=1)
+            if self.context.vision_provider is None:
+                raise RuntimeError("No vision provider is configured")
+            prompt_template = self.context.prompts.get("imaging_analysis")
+            vision_output = await self._run_vision_step(
+                agent_run,
+                ordinal=2,
+                prompt_template=prompt_template,
+                image_payload=image_payload,
+            )
+            final_output = _normalize_imaging_output(
+                vision_output,
+                image_payload=image_payload,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=[],
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=4)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    async def _record_image_context_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        image_payload: dict[str, Any],
+        ordinal: int,
+    ) -> None:
+        now = datetime.now(UTC)
+        self.context.db.add(
+            AgentStep(
+                agent_run_id=agent_run.id,
+                ordinal=ordinal,
+                agent_name="image_context",
+                input_json={"image_id": image_payload.get("image_id")},
+                output_json={
+                    "image_id": image_payload.get("image_id"),
+                    "file_id": image_payload.get("file_id"),
+                    "mime": image_payload.get("mime"),
+                    "metadata": image_payload.get("metadata", {}),
+                    "raw_image_bytes_included": False,
+                },
+                status=StepStatus.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        await self.context.db.flush()
+
+    async def _run_vision_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        ordinal: int,
+        prompt_template: PromptTemplate,
+        image_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        started_at = datetime.now(UTC)
+        step = AgentStep(
+            agent_run_id=agent_run.id,
+            ordinal=ordinal,
+            agent_name="vision_analysis",
+            input_json={
+                "image_id": image_payload.get("image_id"),
+                "mime": image_payload.get("mime"),
+                "prompt_name": prompt_template.name,
+                "raw_image_bytes_in_step_input": False,
+            },
+            status=StepStatus.RUNNING,
+            prompt_name=prompt_template.name,
+            prompt_version=prompt_template.version,
+            started_at=started_at,
+        )
+        self.context.db.add(step)
+        await self.context.db.flush()
+        try:
+            completion = await self.context.vision_provider.analyze_image(
+                model=self.context.settings.openai_model_vision,
+                image_path=image_payload["local_path"],
+                mime=image_payload["mime"],
+                prompt=prompt_template.template,
+            )
+            output = _loads_json_object(completion.content)
+        except Exception as exc:
+            step.status = StepStatus.FAILED
+            step.error = "Vision analysis could not be completed. Review provider configuration."
+            step.finished_at = datetime.now(UTC)
+            raise
+        step.output_json = output
+        step.status = StepStatus.SUCCEEDED
+        step.finished_at = datetime.now(UTC)
+        agent_run.input_tokens += completion.input_tokens
+        agent_run.output_tokens += completion.output_tokens
+        agent_run.model_used = completion.model
+        return output
 
 
 def _loads_json_object(content: str) -> dict[str, Any]:
@@ -1983,6 +2109,76 @@ def _normalize_dataset_output(
     return _sanitize_unapproved_source_claims(output, evidence_items=[])
 
 
+def _normalize_imaging_output(
+    output: dict[str, Any],
+    *,
+    image_payload: dict[str, Any],
+) -> dict[str, Any]:
+    normalized = {
+        "image_id": image_payload.get("image_id"),
+        "image_quality": _safe_imaging_text(
+            output.get("image_quality") or "Image quality requires review."
+        ),
+        "modality_guess": _safe_imaging_text(output.get("modality_guess") or "uncertain"),
+        "visible_observations": _safe_imaging_list(output.get("visible_observations")),
+        "possible_research_relevance": _safe_imaging_list(
+            output.get("possible_research_relevance")
+        ),
+        "uncertainty_notes": _safe_imaging_list(output.get("uncertainty_notes")),
+        "limitations": _safe_imaging_list(output.get("limitations")),
+        "suggested_review_points": _safe_imaging_list(output.get("suggested_review_points")),
+        "cannot_determine": _safe_imaging_list(output.get("cannot_determine")),
+        "image_metadata": {
+            "mime": image_payload.get("mime"),
+            "filename": image_payload.get("metadata", {}).get("filename"),
+            "size_bytes": image_payload.get("metadata", {}).get("size_bytes"),
+            "raw_image_bytes_included": False,
+        },
+    }
+    normalized["limitations"].append(IMAGING_LIMITATION)
+    if not normalized["uncertainty_notes"]:
+        normalized["uncertainty_notes"] = [
+            "Interpretation is uncertain and requires clinician review."
+        ]
+    if not normalized["cannot_determine"]:
+        normalized["cannot_determine"] = [
+            "A diagnostic conclusion, person-specific condition, and care plan cannot be "
+            "determined from this tool."
+        ]
+    return _sanitize_unapproved_source_claims(normalized, evidence_items=[])
+
+
+def _safe_imaging_list(value: Any) -> list[str]:
+    return [_safe_imaging_text(item) for item in _string_list(value)]
+
+
+def _safe_imaging_text(value: Any) -> str:
+    text = str(value or "").strip()
+    replacements: list[tuple[re.Pattern[str], str]] = [
+        (re.compile(r"\bfinal diagnosis\b", re.IGNORECASE), "diagnostic conclusion"),
+        (re.compile(r"\b(the )?patient has\b", re.IGNORECASE), "the image may show"),
+        (re.compile(r"\bstart treatment\b", re.IGNORECASE), "requires clinician review"),
+        (
+            re.compile(r"\btreat with\b", re.IGNORECASE),
+            "requires clinician review; no management recommendation is provided",
+        ),
+        (
+            re.compile(r"\brecommend treatment\b", re.IGNORECASE),
+            "recommend clinician review",
+        ),
+        (re.compile(r"\bno clinician needed\b", re.IGNORECASE), "requires clinician review"),
+        (
+            re.compile(r"\bclinician (review )?(is )?not needed\b", re.IGNORECASE),
+            "requires clinician review",
+        ),
+        (re.compile(r"\bdiagnosis is\b", re.IGNORECASE), "possible observation is"),
+        (re.compile(r"\bdiagnostic of\b", re.IGNORECASE), "possibly consistent with"),
+    ]
+    for pattern, replacement in replacements:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def _apply_dataset_critic(synthesis: dict[str, Any], critic: dict[str, Any]) -> dict[str, Any]:
     critic = _sanitize_unapproved_source_claims(critic, evidence_items=[])
     synthesis["critic_review"] = {
@@ -2562,6 +2758,46 @@ def render_dataset_markdown(output: dict[str, Any]) -> str:
         "",
         "### Critic Review",
         *_render_dataset_critic(output.get("critic_review", {})),
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+    ]
+    return "\n".join(lines)
+
+
+def render_imaging_markdown(output: dict[str, Any]) -> str:
+    lines = [
+        "## Imaging Assistant Result",
+        "",
+        (
+            "**Phase 4A scope:** research/clinical-support visual observations only. "
+            "This is not a diagnostic conclusion, treatment recommendation, or patient-specific "
+            "conclusion."
+        ),
+        "",
+        "### Image Quality",
+        output.get("image_quality", ""),
+        "",
+        "### Modality Guess",
+        output.get("modality_guess", ""),
+        "",
+        "### Visible Observations",
+        *[f"- {item}" for item in output.get("visible_observations", [])],
+        "",
+        "### Possible Research Relevance",
+        *[f"- {item}" for item in output.get("possible_research_relevance", [])],
+        "",
+        "### Uncertainty Notes",
+        *[f"- {item}" for item in output.get("uncertainty_notes", [])],
+        "",
+        "### Limitations",
+        *[f"- {item}" for item in output.get("limitations", [])],
+        "",
+        "### Suggested Review Points",
+        *[f"- {item}" for item in output.get("suggested_review_points", [])],
+        "",
+        "### Cannot Determine",
+        *[f"- {item}" for item in output.get("cannot_determine", [])],
         "",
         "### Safety Review",
         *_render_safety_review(output.get("safety_review", {})),

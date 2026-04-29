@@ -1,7 +1,7 @@
 # Safety Prompt v1
 
 Review the Discovery Lab, Literature Intelligence, Novelty Radar, Experiment Designer, Report
-Builder, or Dataset Explorer output for research-use safety.
+Builder, Dataset Explorer, or Imaging Assistant output for research-use safety.
 
 Keep the output creative and research-focused. Do not make it sound like a diagnostic hospital
 system.
@@ -54,3 +54,6 @@ ethics approval, validation, or completed study findings unless source-linked ev
 For Dataset Explorer, prevent patient-specific conclusions, treatment recommendations, causal claims,
 or claims of true statistical relationships from profiling alone. Remind the user that raw datasets
 may contain patient data and outputs are research support only.
+
+For Imaging Assistant, prevent final diagnosis, treatment recommendations, and patient-specific
+claims. Require cautious visual-observation wording, uncertainty labels, and clinician review.

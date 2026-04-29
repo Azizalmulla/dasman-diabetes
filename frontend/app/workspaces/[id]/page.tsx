@@ -62,10 +62,10 @@ const moduleCards = [
   },
   {
     name: "Imaging Assistant",
-    href: "#",
-    status: "Planned",
-    description: "Future module. Imaging is outside the current phase.",
-    cta: "",
+    href: "imaging",
+    status: "Ready",
+    description: "Upload PNG/JPEG images for cautious AI-assisted visual observations.",
+    cta: "Review images",
   },
 ];
 

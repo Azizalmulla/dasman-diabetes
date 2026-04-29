@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class VisionCompletion:
+    content: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class VisionProvider(Protocol):
+    async def analyze_image(
+        self,
+        *,
+        model: str,
+        image_path: Path,
+        mime: str,
+        prompt: str,
+    ) -> VisionCompletion:
+        """Return structured visual-analysis JSON for one uploaded image."""

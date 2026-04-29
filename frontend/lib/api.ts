@@ -373,6 +373,39 @@ export type DatasetRecord = {
   file: DatasetFile | null;
 };
 
+export type ImageFile = {
+  id: string;
+  filename: string | null;
+  mime: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+};
+
+export type ImageRecord = {
+  id: string;
+  workspace_id: string;
+  file_id: string;
+  modality: string | null;
+  metadata_json: Record<string, unknown>;
+  created_at: string;
+  file: ImageFile | null;
+};
+
+export type ImagingFinalOutput = {
+  image_id: string;
+  image_quality: string;
+  modality_guess: string;
+  visible_observations: string[];
+  possible_research_relevance: string[];
+  uncertainty_notes: string[];
+  limitations: string[];
+  suggested_review_points: string[];
+  cannot_determine: string[];
+  safety_review: Record<string, unknown>;
+  image_metadata: Record<string, unknown>;
+};
+
 export type DatasetProfile = {
   status?: string;
   row_count?: number;
