@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { AuthTokens, apiRequest, saveAuth } from "@/lib/api";
@@ -42,7 +41,7 @@ export default function LoginPage() {
           </p>
           <h1 className="mt-3 text-2xl font-semibold text-text">Sign in</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Continue your research session.
+            Sign in to continue.
           </p>
         </div>
 
@@ -78,13 +77,6 @@ export default function LoginPage() {
             {loading ? "Signing in…" : "Sign in"}
           </Button>
         </form>
-
-        <p className="mt-6 text-sm text-text-secondary">
-          Need an account?{" "}
-          <Link className="text-text underline underline-offset-4" href="/register">
-            Register
-          </Link>
-        </p>
       </section>
     </main>
   );
