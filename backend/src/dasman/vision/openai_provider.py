@@ -7,6 +7,7 @@ import httpx
 
 from dasman.config import Settings
 from dasman.llm.provider import LLMConfigurationError, LLMProviderError
+from dasman.llm.openai_provider import _response_output_text, _uses_responses_api
 from dasman.vision.provider import VisionCompletion
 
 
@@ -28,6 +29,28 @@ class OpenAIVisionProvider:
             raise LLMConfigurationError(str(exc)) from exc
 
         encoded_image = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        if _uses_responses_api(model):
+            return await self._analyze_with_responses_api(
+                model=model,
+                encoded_image=encoded_image,
+                mime=mime,
+                prompt=prompt,
+            )
+        return await self._analyze_with_chat_completions(
+            model=model,
+            encoded_image=encoded_image,
+            mime=mime,
+            prompt=prompt,
+        )
+
+    async def _analyze_with_chat_completions(
+        self,
+        *,
+        model: str,
+        encoded_image: str,
+        mime: str,
+        prompt: str,
+    ) -> VisionCompletion:
         payload = {
             "model": model,
             "messages": [
@@ -46,19 +69,16 @@ class OpenAIVisionProvider:
             "temperature": 0.2,
         }
 
-        try:
-            async with httpx.AsyncClient(timeout=90) as client:
-                response = await client.post(
-                    f"{self.settings.openai_base_url.rstrip('/')}/chat/completions",
-                    headers={
-                        "authorization": f"Bearer {self.settings.openai_api_key}",
-                        "content-type": "application/json",
-                    },
-                    json=payload,
-                )
-                response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise LLMProviderError(f"OpenAI vision provider request failed: {exc}") from exc
+        response = await self._post_openai(
+            endpoint="chat/completions",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI vision provider",
+            config_hint=(
+                "Set OPENAI_MODEL_VISION in .env to a vision-capable model "
+                "available to your OpenAI account."
+            ),
+        )
 
         data = response.json()
         usage = data.get("usage", {})
@@ -73,3 +93,88 @@ class OpenAIVisionProvider:
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
         )
+
+    async def _analyze_with_responses_api(
+        self,
+        *,
+        model: str,
+        encoded_image: str,
+        mime: str,
+        prompt: str,
+    ) -> VisionCompletion:
+        payload = {
+            "model": model,
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {
+                            "type": "input_image",
+                            "image_url": f"data:{mime};base64,{encoded_image}",
+                        },
+                    ],
+                }
+            ],
+            "reasoning": {"effort": "medium"},
+            "text": {"format": {"type": "json_object"}},
+        }
+        response = await self._post_openai(
+            endpoint="responses",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI vision provider",
+            config_hint=(
+                "Set OPENAI_MODEL_VISION in .env to a vision-capable Responses API "
+                "model available to your OpenAI account."
+            ),
+        )
+
+        data = response.json()
+        content = _response_output_text(data)
+        if not content:
+            raise LLMProviderError("OpenAI vision provider returned an empty completion")
+        usage = data.get("usage", {})
+        return VisionCompletion(
+            content=content,
+            model=data.get("model", model),
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+        )
+
+    async def _post_openai(
+        self,
+        *,
+        endpoint: str,
+        payload: dict,
+        model: str,
+        provider_label: str,
+        config_hint: str,
+    ) -> httpx.Response:
+        try:
+            async with httpx.AsyncClient(timeout=90) as client:
+                response = await client.post(
+                    f"{self.settings.openai_base_url.rstrip('/')}/{endpoint}",
+                    headers={
+                        "authorization": f"Bearer {self.settings.openai_api_key}",
+                        "content-type": "application/json",
+                    },
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            raise LLMProviderError(
+                f"{provider_label} request failed (transport error: {type(exc).__name__})"
+            ) from exc
+
+        if response.status_code == 401:
+            raise LLMConfigurationError(
+                f"{provider_label} rejected the API key. Verify OPENAI_API_KEY in .env."
+            )
+        if response.status_code in {400, 404}:
+            raise LLMConfigurationError(
+                f"{provider_label} rejected the configured model '{model}' "
+                f"for /v1/{endpoint}. {config_hint}"
+            )
+        if response.status_code >= 400:
+            raise LLMProviderError(f"{provider_label} returned HTTP {response.status_code}")
+        return response

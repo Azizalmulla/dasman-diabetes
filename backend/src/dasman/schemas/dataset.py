@@ -20,7 +20,6 @@ class DatasetOut(BaseModel):
     status: str
     schema_json: dict
     created_at: datetime
-    updated_at: datetime
     file: DatasetFileOut | None = None
 
 

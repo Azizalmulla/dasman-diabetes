@@ -14,11 +14,19 @@ REQUEST_ID_HEADER = "x-request-id"
 
 
 def configure_logging(settings: Settings) -> None:
-    level = logging.INFO if settings.app_env.lower() in {"prod", "production"} else logging.DEBUG
+    # Default to INFO everywhere (including local) so we don't accidentally
+    # log upstream provider response headers, cookies, project/org ids, etc.
+    # via third-party libraries' DEBUG output.
+    level = logging.INFO
     logging.basicConfig(
         level=level,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # Quiet down HTTP client internals. They log full requests/responses at
+    # DEBUG which would expose OpenAI metadata. WARNING is enough; real
+    # provider failures are already surfaced as application errors.
+    for noisy in ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "openai"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 async def request_id_logging_middleware(

@@ -1,5 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from dasman.api.routers.agent_runs import router as agent_runs_router
 from dasman.api.routers.auth import router as auth_router
@@ -34,6 +36,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agent_runs_router, prefix="/api")
     app.include_router(datasets_router, prefix="/api")
     app.include_router(images_router, prefix="/api")
+
+    @app.exception_handler(RequestValidationError)
+    async def _safe_validation_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Strip the raw `input` field from FastAPI/Pydantic errors so oversized
+        # or sensitive payloads never echo back to the client.
+        safe_errors: list[dict] = []
+        for err in exc.errors():
+            safe_errors.append(
+                {
+                    "type": err.get("type"),
+                    "loc": err.get("loc"),
+                    "msg": err.get("msg"),
+                }
+            )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": safe_errors},
+        )
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

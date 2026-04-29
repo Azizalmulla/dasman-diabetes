@@ -41,7 +41,7 @@ services:
     build:
       context: ./backend
     env_file:
-      - .env.example
+      - .env
     ports:
       - "8000:8000"
     depends_on:
@@ -58,7 +58,7 @@ services:
     build:
       context: ./worker
     env_file:
-      - .env.example
+      - .env
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,7 +72,7 @@ services:
     build:
       context: ./frontend
     env_file:
-      - .env.example
+      - .env
     ports:
       - "3000:3000"
     depends_on:

@@ -104,7 +104,6 @@ def _dataset_out(dataset: Dataset, file_record: File | None = None) -> DatasetOu
         status=dataset.status.value,
         schema_json=dataset.schema_json,
         created_at=dataset.created_at,
-        updated_at=dataset.updated_at,
         file=file_out,
     )
 
