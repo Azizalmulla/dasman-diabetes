@@ -34,6 +34,13 @@ class LLMFileInput:
     mime: str
 
 
+@dataclass(frozen=True)
+class LLMImageInput:
+    path: Path
+    mime: str
+    filename: str | None = None
+
+
 class LLMProvider(Protocol):
     async def complete(
         self,
@@ -55,3 +62,15 @@ class LLMProvider(Protocol):
         response_format: str | None = None,
     ) -> LLMCompletion:
         """Return a model completion with explicit file inputs."""
+
+    async def complete_with_attachments(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput] | None = None,
+        images: list[LLMImageInput] | None = None,
+        response_format: str | None = None,
+    ) -> LLMCompletion:
+        """Return a model completion with explicit file and image inputs."""

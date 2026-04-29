@@ -106,6 +106,19 @@ async def _response_for_router(
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
+    if _should_route_combined(payload.prompt, attachments):
+        return await _validated_response(
+            db,
+            workspace=workspace,
+            payload=payload,
+            tool=IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE,
+            confidence=IntentConfidence.HIGH,
+            rationale="Mixed attachments with broad synthesis request.",
+            arguments={"prompt": payload.prompt},
+            attachments=attachments,
+            router_model=None,
+        )
+
     try:
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
@@ -272,6 +285,40 @@ async def _validated_response(
                 mode=AgentRunMode.PDF_INTELLIGENCE.value,
                 prompt=prompt,
                 options={"file_ids": [str(file_id) for file_id in file_ids]},
+            ),
+            router_model=router_model,
+        )
+
+    if tool == IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE:
+        pdf_ids = [item.id for item in attachments if item.type == IntentAttachmentType.PDF]
+        image_ids = [item.id for item in attachments if item.type == IntentAttachmentType.IMAGE]
+        dataset_ids = [item.id for item in attachments if item.type == IntentAttachmentType.DATASET]
+        if not pdf_ids and not image_ids and not dataset_ids:
+            return _clarification_response(
+                question="Please attach PDFs, images, or datasets before I run combined attachment analysis.",
+                rationale=rationale,
+                router_model=router_model,
+                missing_inputs=["attachments"],
+            )
+        if len({item.type for item in attachments}) < 2 and len(attachments) < 2:
+            return _clarification_response(
+                question="For combined analysis, please attach multiple files or use a specific workflow for this single attachment.",
+                rationale=rationale,
+                router_model=router_model,
+                missing_inputs=["multiple_attachments"],
+            )
+        return IntentClassifyResponse(
+            intent=tool,
+            confidence=confidence,
+            rationale=rationale,
+            suggested_run=IntentRunRequest(
+                mode=AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE.value,
+                prompt=prompt,
+                options={
+                    "file_ids": [str(file_id) for file_id in pdf_ids],
+                    "image_ids": [str(image_id) for image_id in image_ids],
+                    "dataset_ids": [str(dataset_id) for dataset_id in dataset_ids],
+                },
             ),
             router_model=router_model,
         )
@@ -537,6 +584,49 @@ def _router_prompt_with_attachment_metadata(
         for item in attachments
     ]
     return f"{prompt.strip()}\n\nAttached file metadata only, no file contents:\n{metadata}"
+
+
+def _should_route_combined(prompt: str, attachments: list[IntentAttachmentItem]) -> bool:
+    if len(attachments) < 2:
+        return False
+    attachment_types = {item.type for item in attachments}
+    if len(attachment_types) < 2:
+        return False
+    text = prompt.lower()
+    broad_terms = {
+        "analyze",
+        "compare",
+        "summarize",
+        "summary",
+        "connect",
+        "synthesize",
+        "together",
+        "everything",
+        "all attached",
+        "all attachments",
+        "learn from",
+        "research ideas",
+        "what can we learn",
+    }
+    specific_image_terms = {"image", "images", "scan", "photo", "retina"}
+    specific_pdf_terms = {"pdf", "paper", "document", "manuscript", "report"}
+    specific_dataset_terms = {"dataset", "csv", "excel", "spreadsheet", "columns"}
+    if (
+        any(term in text for term in specific_image_terms)
+        and not any(term in text for term in specific_pdf_terms | specific_dataset_terms)
+    ):
+        return False
+    if (
+        any(term in text for term in specific_pdf_terms)
+        and not any(term in text for term in specific_image_terms | specific_dataset_terms)
+    ):
+        return False
+    if (
+        any(term in text for term in specific_dataset_terms)
+        and not any(term in text for term in specific_image_terms | specific_pdf_terms)
+    ):
+        return False
+    return any(term in text for term in broad_terms)
 
 
 async def _ensure_dataset_in_workspace(

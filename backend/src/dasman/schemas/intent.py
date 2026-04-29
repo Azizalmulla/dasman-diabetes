@@ -14,6 +14,7 @@ class IntentTool(StrEnum):
     DATASET_EXPLORER = "dataset_explorer"
     IMAGING_ASSISTANT = "imaging_assistant"
     PDF_INTELLIGENCE = "pdf_intelligence"
+    COMBINED_ATTACHMENT_INTELLIGENCE = "combined_attachment_intelligence"
     PLAIN_CHAT = "plain_chat"
     ASK_CLARIFICATION = "ask_clarification"
 

@@ -5,6 +5,7 @@ export type ToolId =
   | "datasets"
   | "imaging"
   | "pdf-intelligence"
+  | "combined-attachments"
   | "experiment-design"
   | "reports";
 
@@ -15,6 +16,7 @@ export const TOOLS: Array<{ id: ToolId; label: string }> = [
   { id: "datasets", label: "Dataset Explorer" },
   { id: "imaging", label: "Imaging Assistant" },
   { id: "pdf-intelligence", label: "PDF Intelligence" },
+  { id: "combined-attachments", label: "Combined Attachments" },
   { id: "experiment-design", label: "Experiment Designer" },
   { id: "reports", label: "Report Builder" },
 ];

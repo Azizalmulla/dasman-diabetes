@@ -50,6 +50,11 @@ Available workflow tools:
     "arguments": {"prompt": "string", "file_id": "uuid"}
   },
   {
+    "name": "combined_attachment_intelligence",
+    "description": "Analyze, compare, summarize, connect, or synthesize across multiple attached artifact types such as PDFs, images, and dataset profiles.",
+    "arguments": {"prompt": "string", "attachment_ids": ["uuid"]}
+  },
+  {
     "name": "ask_clarification",
     "description": "Ask a short clarification question when the best workflow is unclear or required context is missing.",
     "arguments": {"question": "string"}
@@ -82,6 +87,7 @@ Rules:
 - Use `ask_clarification` when confidence is low or the request is too ambiguous.
 - For dataset or image requests without an explicit selected id, still propose the appropriate tool; the backend will ask for the missing attachment.
 - For PDF, paper, report, uploaded document, or summarize-attached-PDF requests, propose `pdf_intelligence`; the backend will require explicit PDF attachments.
+- For mixed attachment types plus broad wording like analyze, compare, summarize everything, connect, synthesize, research ideas, or what can we learn together, propose `combined_attachment_intelligence`.
 - For mixed attachment types and an unclear prompt, use `ask_clarification`.
 - Keep rationale short and generic. Do not quote sensitive user text.
 - Prefer text workflows for text-only requests:
@@ -93,3 +99,4 @@ Rules:
   - dataset, CSV, columns, uploaded table -> `dataset_explorer`
   - image, scan, photo, retina image, uploaded PNG/JPEG -> `imaging_assistant`
   - attached PDF, paper, report, manuscript, document summary, extract claims -> `pdf_intelligence`
+  - multiple attachment types, all attachments, compare/connect/synthesize across files -> `combined_attachment_intelligence`

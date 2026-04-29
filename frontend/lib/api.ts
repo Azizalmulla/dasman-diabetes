@@ -525,6 +525,7 @@ export type IntentTool =
   | "dataset_explorer"
   | "imaging_assistant"
   | "pdf_intelligence"
+  | "combined_attachment_intelligence"
   | "ask_clarification";
 
 export type IntentConfidence = "low" | "medium" | "high";

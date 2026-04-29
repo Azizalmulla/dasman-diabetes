@@ -23,7 +23,7 @@ from dasman.evidence.adapters import (
 )
 from dasman.evidence.schema import EvidenceToolResult, ExternalEvidenceItem
 from dasman.llm.prompts import PromptRegistry, PromptTemplate
-from dasman.llm.provider import LLMFileInput, LLMMessage, LLMProviderError
+from dasman.llm.provider import LLMFileInput, LLMImageInput, LLMMessage, LLMProviderError
 from dasman.llm.registry import LLMRegistry
 from dasman.vision.provider import VisionProvider
 
@@ -99,6 +99,11 @@ IMAGING_LIMITATION = (
 PDF_LIMITATION = (
     "PDF Intelligence uses direct model file input for explicit document analysis. It may miss "
     "content, figures, tables, formatting details, or page-specific nuance; expert review is required."
+)
+COMBINED_ATTACHMENT_LIMITATION = (
+    "Combined Attachment Intelligence synthesizes explicit attachments in one model call. PDFs "
+    "and images are model inputs; datasets are represented only by profiles or summaries, never "
+    "raw full rows. Findings may be incomplete and require expert review."
 )
 logger = logging.getLogger("dasman.agents")
 
@@ -1186,6 +1191,156 @@ class PDFIntelligenceOrchestrator(DiscoveryLabOrchestrator):
             )
             step.status = StepStatus.FAILED
             step.error = "PDF analysis could not be completed. Review provider configuration."
+            step.finished_at = datetime.now(UTC)
+            raise
+        step.output_json = output
+        step.status = StepStatus.SUCCEEDED
+        step.finished_at = datetime.now(UTC)
+        agent_run.input_tokens += completion.input_tokens
+        agent_run.output_tokens += completion.output_tokens
+        agent_run.model_used = completion.model
+        return output
+
+
+class CombinedAttachmentIntelligenceOrchestrator(DiscoveryLabOrchestrator):
+    async def run(
+        self,
+        agent_run: AgentRun,
+        *,
+        prompt: str,
+        attachment_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            await self._record_attachment_context_step(
+                agent_run, attachment_payload=attachment_payload, ordinal=1
+            )
+            combined_output = await self._run_combined_step(
+                agent_run,
+                ordinal=2,
+                prompt=prompt,
+                attachment_payload=attachment_payload,
+            )
+            final_output = _normalize_combined_attachment_output(
+                combined_output,
+                attachment_payload=attachment_payload,
+            )
+            safety_output = await self._run_llm_step(
+                agent_run,
+                ordinal=3,
+                agent_name="safety",
+                prompt_name="safety",
+                model=self.context.llm.models.safety,
+                user_payload=final_output,
+            )
+            final_output["safety_review"] = _sanitize_unapproved_source_claims(
+                safety_output,
+                evidence_items=[],
+            )
+            await self._record_final_step(agent_run, final_output, ordinal=4)
+            agent_run.status = RunStatus.SUCCEEDED
+            agent_run.finished_at = datetime.now(UTC)
+            return final_output
+        except Exception as exc:
+            agent_run.status = RunStatus.FAILED
+            agent_run.error = str(exc)
+            agent_run.finished_at = datetime.now(UTC)
+            raise
+
+    async def _record_attachment_context_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        attachment_payload: dict[str, Any],
+        ordinal: int,
+    ) -> None:
+        now = datetime.now(UTC)
+        self.context.db.add(
+            AgentStep(
+                agent_run_id=agent_run.id,
+                ordinal=ordinal,
+                agent_name="combined_attachment_context",
+                input_json=_combined_attachment_metadata(attachment_payload),
+                output_json={
+                    **_combined_attachment_metadata(attachment_payload),
+                    "raw_dataset_rows_included": False,
+                    "raw_file_contents_logged": False,
+                },
+                status=StepStatus.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+        )
+        await self.context.db.flush()
+
+    async def _run_combined_step(
+        self,
+        agent_run: AgentRun,
+        *,
+        ordinal: int,
+        prompt: str,
+        attachment_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        prompt_template = self.context.prompts.get("combined_attachment_intelligence")
+        started_at = datetime.now(UTC)
+        step = AgentStep(
+            agent_run_id=agent_run.id,
+            ordinal=ordinal,
+            agent_name="combined_attachment_intelligence",
+            input_json={
+                "prompt": prompt,
+                **_combined_attachment_metadata(attachment_payload),
+                "raw_dataset_rows_in_step_input": False,
+                "raw_file_contents_in_step_input": False,
+            },
+            status=StepStatus.RUNNING,
+            prompt_name=prompt_template.name,
+            prompt_version=prompt_template.version,
+            started_at=started_at,
+        )
+        self.context.db.add(step)
+        await self.context.db.flush()
+        try:
+            completion = await self.context.llm.provider.complete_with_attachments(
+                model=self.context.llm.models.main,
+                system_prompt=prompt_template.template,
+                user_prompt=json.dumps(
+                    {
+                        "prompt": prompt,
+                        "attachment_metadata": _combined_attachment_metadata(attachment_payload),
+                        "dataset_profiles": attachment_payload.get("datasets", []),
+                        "dataset_raw_rows_included": False,
+                    },
+                    default=str,
+                ),
+                files=[
+                    LLMFileInput(
+                        path=pdf["local_path"],
+                        filename=str(pdf.get("filename") or "document.pdf"),
+                        mime=str(pdf.get("mime") or "application/pdf"),
+                    )
+                    for pdf in attachment_payload.get("pdfs", [])
+                ],
+                images=[
+                    LLMImageInput(
+                        path=image["local_path"],
+                        mime=str(image.get("mime") or "image/png"),
+                        filename=str(image.get("metadata", {}).get("filename") or "image"),
+                    )
+                    for image in attachment_payload.get("images", [])
+                ],
+                response_format="json",
+            )
+            output = _loads_json_object(completion.content)
+        except Exception:
+            logger.exception(
+                "combined_attachment_intelligence_step_failed",
+                extra={"agent_run_id": str(agent_run.id)},
+            )
+            step.status = StepStatus.FAILED
+            step.error = (
+                "Combined attachment analysis could not be completed. Review provider "
+                "configuration and attachment inputs."
+            )
             step.finished_at = datetime.now(UTC)
             raise
         step.output_json = output
@@ -2369,6 +2524,85 @@ def _normalize_pdf_output(
     return _sanitize_unapproved_source_claims(normalized, evidence_items=[])
 
 
+def _normalize_combined_attachment_output(
+    output: dict[str, Any],
+    *,
+    attachment_payload: dict[str, Any],
+) -> dict[str, Any]:
+    metadata = _combined_attachment_metadata(attachment_payload)
+    normalized = {
+        "attachments_analyzed": output.get("attachments_analyzed") or metadata,
+        "overall_summary": str(output.get("overall_summary") or "").strip(),
+        "key_findings_by_attachment": _normalize_named_findings(
+            output.get("key_findings_by_attachment")
+        ),
+        "cross_attachment_connections": _string_list(
+            output.get("cross_attachment_connections")
+        ),
+        "research_hypotheses": _string_list(output.get("research_hypotheses")),
+        "evidence_or_visual_support": _string_list(output.get("evidence_or_visual_support")),
+        "contradictions_or_uncertainties": _string_list(
+            output.get("contradictions_or_uncertainties")
+        ),
+        "limitations": _string_list(output.get("limitations")),
+        "suggested_next_steps": _string_list(output.get("suggested_next_steps")),
+        "raw_dataset_rows_included": False,
+    }
+    if not normalized["overall_summary"]:
+        normalized["overall_summary"] = "No reliable combined summary was returned."
+    normalized["limitations"].append(COMBINED_ATTACHMENT_LIMITATION)
+    return _sanitize_unapproved_source_claims(normalized, evidence_items=[])
+
+
+def _combined_attachment_metadata(attachment_payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "pdfs": [
+            {
+                "file_id": pdf.get("file_id"),
+                "filename": pdf.get("filename"),
+                "mime": pdf.get("mime"),
+                "size_bytes": pdf.get("size_bytes"),
+            }
+            for pdf in attachment_payload.get("pdfs", [])
+        ],
+        "images": [
+            {
+                "image_id": image.get("image_id"),
+                "file_id": image.get("file_id"),
+                "filename": image.get("metadata", {}).get("filename"),
+                "mime": image.get("mime"),
+                "size_bytes": image.get("metadata", {}).get("size_bytes"),
+            }
+            for image in attachment_payload.get("images", [])
+        ],
+        "datasets": [
+            {
+                "dataset_id": dataset.get("dataset_id"),
+                "file_id": dataset.get("file_id"),
+                "filename": dataset.get("filename"),
+                "row_count": dataset.get("profile", {}).get("row_count"),
+                "column_count": dataset.get("profile", {}).get("column_count"),
+                "raw_rows_included": False,
+            }
+            for dataset in attachment_payload.get("datasets", [])
+        ],
+    }
+
+
+def _normalize_named_findings(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    findings: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        attachment = str(item.get("attachment") or item.get("filename") or "attachment").strip()
+        finding = str(item.get("finding") or item.get("summary") or "").strip()
+        if attachment and finding:
+            findings.append({"attachment": attachment, "finding": finding})
+    return findings
+
+
 def _safe_imaging_list(value: Any) -> list[str]:
     return [_safe_imaging_text(item) for item in _string_list(value)]
 
@@ -3056,6 +3290,45 @@ def render_pdf_markdown(output: dict[str, Any]) -> str:
         "",
         "### Safety or Uncertainty Notes",
         *[f"- {item}" for item in output.get("safety_or_uncertainty_notes", [])],
+        "",
+        "### Safety Review",
+        *_render_safety_review(output.get("safety_review", {})),
+    ]
+    return "\n".join(lines)
+
+
+def render_combined_attachment_markdown(output: dict[str, Any]) -> str:
+    findings = output.get("key_findings_by_attachment", [])
+    lines = [
+        "## Combined Attachment Intelligence Result",
+        "",
+        "### Overall Summary",
+        output.get("overall_summary", ""),
+        "",
+        "### Key Findings by Attachment",
+        *[
+            f"- {item.get('attachment', 'attachment')}: {item.get('finding', '')}"
+            for item in findings
+            if isinstance(item, dict)
+        ],
+        "",
+        "### Cross-attachment Connections",
+        *[f"- {item}" for item in output.get("cross_attachment_connections", [])],
+        "",
+        "### Research Hypotheses",
+        *[f"- {item}" for item in output.get("research_hypotheses", [])],
+        "",
+        "### Evidence or Visual Support",
+        *[f"- {item}" for item in output.get("evidence_or_visual_support", [])],
+        "",
+        "### Contradictions or Uncertainties",
+        *[f"- {item}" for item in output.get("contradictions_or_uncertainties", [])],
+        "",
+        "### Limitations",
+        *[f"- {item}" for item in output.get("limitations", [])],
+        "",
+        "### Suggested Next Steps",
+        *[f"- {item}" for item in output.get("suggested_next_steps", [])],
         "",
         "### Safety Review",
         *_render_safety_review(output.get("safety_review", {})),

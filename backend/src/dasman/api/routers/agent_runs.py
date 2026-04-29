@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dasman.api.deps import get_current_user
 from dasman.agents.orchestrator import (
     AgentContext,
+    CombinedAttachmentIntelligenceOrchestrator,
     DatasetExplorerOrchestrator,
     DiscoveryLabOrchestrator,
     ExperimentDesignerOrchestrator,
@@ -21,6 +22,7 @@ from dasman.agents.orchestrator import (
     NoveltyRadarOrchestrator,
     PDFIntelligenceOrchestrator,
     ReportBuilderOrchestrator,
+    render_combined_attachment_markdown,
     render_dataset_markdown,
     render_discovery_markdown,
     render_experiment_markdown,
@@ -205,6 +207,7 @@ async def create_agent_run(
         AgentRunMode.DATASET_EXPLORER,
         AgentRunMode.IMAGING_ASSISTANT,
         AgentRunMode.PDF_INTELLIGENCE,
+        AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE,
     }
     if payload.mode not in supported_modes:
         raise HTTPException(
@@ -212,7 +215,7 @@ async def create_agent_run(
             detail=(
                 "Only Discovery Lab, Literature Intelligence, Novelty Radar, "
                 "Experiment Designer, Report Builder, Dataset Explorer, Imaging Assistant, "
-                "and PDF Intelligence runs are supported"
+                "PDF Intelligence, and Combined Attachment Intelligence runs are supported"
             ),
         )
     if len(payload.prompt.strip()) > settings.max_agent_prompt_chars:
@@ -229,6 +232,13 @@ async def create_agent_run(
         )
     if payload.mode == AgentRunMode.PDF_INTELLIGENCE:
         await _validate_pdf_references_for_payload(
+            db,
+            workspace_id=workspace_id,
+            payload=payload,
+            settings=settings,
+        )
+    if payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        await _validate_combined_attachment_references_for_payload(
             db,
             workspace_id=workspace_id,
             payload=payload,
@@ -331,6 +341,8 @@ async def create_agent_run(
         if payload.mode == AgentRunMode.IMAGING_ASSISTANT
         else PDFIntelligenceOrchestrator(context)
         if payload.mode == AgentRunMode.PDF_INTELLIGENCE
+        else CombinedAttachmentIntelligenceOrchestrator(context)
+        if payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE
         else ReportBuilderOrchestrator(context)
         if payload.mode == AgentRunMode.REPORT_BUILDER
         else ExperimentDesignerOrchestrator(context)
@@ -379,6 +391,19 @@ async def create_agent_run(
                 pdf_payloads=pdf_payloads,
             )
             content_md = render_pdf_markdown(final_output)
+        elif payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+            attachment_payload = await _combined_attachment_payload_for_agent_run(
+                db,
+                workspace_id=workspace_id,
+                payload=payload,
+                settings=settings,
+            )
+            final_output = await orchestrator.run(
+                agent_run,
+                prompt=payload.prompt,
+                attachment_payload=attachment_payload,
+            )
+            content_md = render_combined_attachment_markdown(final_output)
         elif payload.mode == AgentRunMode.REPORT_BUILDER:
             source_content = await _report_source_content_for_payload(
                 db,
@@ -530,6 +555,8 @@ def _workflow_for_mode(mode: AgentRunMode) -> str:
         return "imaging_assistant"
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "pdf_intelligence"
+    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return "combined_attachment_intelligence"
     return "discovery_lab"
 
 
@@ -548,6 +575,8 @@ def _model_profile_for_mode(mode: AgentRunMode) -> str:
         return "imaging_assistant_phase_4a"
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "pdf_intelligence_phase_attachments"
+    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return "combined_attachment_intelligence_phase_attachments"
     return "discovery_lab_phase_2c"
 
 
@@ -566,6 +595,11 @@ def _notice_for_mode(mode: AgentRunMode) -> str:
         return "Phase 4A Imaging Assistant visual observations only; not diagnostic."
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "PDF Intelligence uses explicit attached PDFs through GPT-5.5 Responses API file input."
+    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return (
+            "Combined Attachment Intelligence synthesizes explicit PDFs, images, and dataset "
+            "profiles with GPT-5.5 Responses API."
+        )
     return "Phase 2C creative Discovery Lab intelligence foundation."
 
 
@@ -584,6 +618,8 @@ def _audit_prefix_for_mode(mode: AgentRunMode) -> str:
         return "imaging"
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "pdf_intelligence"
+    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return "combined_attachment_intelligence"
     return "discovery_lab"
 
 
@@ -595,6 +631,11 @@ def _safe_agent_run_error(mode: AgentRunMode, exc: Exception) -> str:
         )
     if mode == AgentRunMode.PDF_INTELLIGENCE:
         return "PDF Intelligence could not be completed. Check the PDF files and provider configuration."
+    if mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return (
+            "Combined Attachment Intelligence could not be completed. Check attachments and "
+            "provider configuration."
+        )
     if mode == AgentRunMode.DATASET_EXPLORER:
         return "Dataset Explorer could not be completed. Check the dataset profile and try again."
     return "Agent run could not be completed. Check configuration and try again."
@@ -638,6 +679,12 @@ def _safe_run_options(payload: AgentRunCreateRequest) -> dict[str, str]:
         return {"image_ids": ",".join(str(item) for item in _option_list(payload, "image_ids"))}
     if payload.mode == AgentRunMode.PDF_INTELLIGENCE:
         return {"file_ids": ",".join(str(item) for item in _option_list(payload, "file_ids"))}
+    if payload.mode == AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE:
+        return {
+            "file_ids": ",".join(str(item) for item in _option_list(payload, "file_ids")),
+            "image_ids": ",".join(str(item) for item in _option_list(payload, "image_ids")),
+            "dataset_ids": ",".join(str(item) for item in _option_list(payload, "dataset_ids")),
+        }
     return {}
 
 
@@ -886,6 +933,94 @@ async def _pdf_payloads_for_agent_run(
     return payloads
 
 
+async def _dataset_profiles_for_combined_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+) -> list[dict]:
+    dataset_ids = _option_list(payload, "dataset_ids")
+    profiles: list[dict] = []
+    for dataset_id in dataset_ids:
+        dataset_uuid = _uuid_from_value(dataset_id, field_name="dataset_id")
+        result = await db.execute(
+            select(Dataset, File)
+            .join(File, Dataset.file_id == File.id)
+            .where(Dataset.id == dataset_uuid)
+        )
+        row = result.one_or_none()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+        dataset, file_record = row
+        if file_record.workspace_id != workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
+        if dataset.status != DatasetStatus.PROFILED or not dataset.profile_json:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="All attached datasets must be profiled before combined analysis",
+            )
+        profile = dataset_profile_for_llm(dataset.profile_json)
+        profiles.append(
+            {
+                "dataset_id": str(dataset.id),
+                "file_id": str(file_record.id),
+                "filename": dataset.schema_json.get("filename"),
+                "profile": profile,
+                "raw_rows_included": False,
+            }
+        )
+    return profiles
+
+
+async def _combined_attachment_payload_for_agent_run(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+) -> dict:
+    pdf_payload = (
+        await _pdf_payloads_for_agent_run(
+            db,
+            workspace_id=workspace_id,
+            payload=payload,
+            settings=settings,
+        )
+        if _option_list(payload, "file_ids")
+        else []
+    )
+    image_payload = (
+        await _image_payloads_for_agent_run(
+            db,
+            workspace_id=workspace_id,
+            payload=payload,
+            settings=settings,
+        )
+        if _option_list(payload, "image_ids")
+        else []
+    )
+    dataset_profiles = await _dataset_profiles_for_combined_payload(
+        db,
+        workspace_id=workspace_id,
+        payload=payload,
+    )
+    if not pdf_payload and not image_payload and not dataset_profiles:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Combined Attachment Intelligence requires at least one supported attachment",
+        )
+    _enforce_attachment_limits(
+        count=len(pdf_payload) + len(image_payload) + len(dataset_profiles),
+        total_size=sum(int(item.get("size_bytes") or 0) for item in pdf_payload)
+        + sum(
+            int(image.get("metadata", {}).get("size_bytes") or 0)
+            for image in image_payload
+        ),
+        settings=settings,
+    )
+    return {"pdfs": pdf_payload, "images": image_payload, "datasets": dataset_profiles}
+
+
 async def _validate_image_references_for_payload(
     db: AsyncSession,
     *,
@@ -925,6 +1060,21 @@ async def _validate_pdf_references_for_payload(
     _enforce_attachment_limits(
         count=len(pdf_payloads),
         total_size=sum(int(item.get("size_bytes") or 0) for item in pdf_payloads),
+        settings=settings,
+    )
+
+
+async def _validate_combined_attachment_references_for_payload(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    payload: AgentRunCreateRequest,
+    settings: Settings,
+) -> None:
+    await _combined_attachment_payload_for_agent_run(
+        db,
+        workspace_id=workspace_id,
+        payload=payload,
         settings=settings,
     )
 

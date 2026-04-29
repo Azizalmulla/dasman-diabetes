@@ -9,6 +9,7 @@ from dasman.llm.provider import (
     LLMCompletion,
     LLMConfigurationError,
     LLMFileInput,
+    LLMImageInput,
     LLMMessage,
     LLMProviderError,
 )
@@ -55,17 +56,36 @@ class OpenAIProvider:
         files: list[LLMFileInput],
         response_format: str | None = None,
     ) -> LLMCompletion:
+        return await self.complete_with_attachments(
+            model=model,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            files=files,
+            images=[],
+            response_format=response_format,
+        )
+
+    async def complete_with_attachments(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput] | None = None,
+        images: list[LLMImageInput] | None = None,
+        response_format: str | None = None,
+    ) -> LLMCompletion:
         try:
             self.settings.validate_llm_runtime()
         except RuntimeError as exc:
             raise LLMConfigurationError(str(exc)) from exc
         if not _uses_responses_api(model):
             raise LLMConfigurationError(
-                "File inputs require a Responses API model such as GPT-5.5."
+                "File and image inputs require a Responses API model such as GPT-5.5."
             )
 
         content: list[dict] = [{"type": "input_text", "text": user_prompt}]
-        for file_input in files:
+        for file_input in files or []:
             encoded = base64.b64encode(file_input.path.read_bytes()).decode("ascii")
             content.append(
                 {
@@ -73,6 +93,15 @@ class OpenAIProvider:
                     "filename": file_input.filename,
                     "file_data": f"data:{file_input.mime};base64,{encoded}",
                     "detail": "low",
+                }
+            )
+        for image_input in images or []:
+            encoded = base64.b64encode(image_input.path.read_bytes()).decode("ascii")
+            content.append(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{image_input.mime};base64,{encoded}",
+                    "detail": "high",
                 }
             )
 
@@ -93,14 +122,14 @@ class OpenAIProvider:
             model=model,
             provider_label="OpenAI provider",
             config_hint=(
-                "Set OPENAI_MODEL_MAIN in .env to a Responses API model that supports file inputs."
+                "Set OPENAI_MODEL_MAIN in .env to a Responses API model that supports file and image inputs."
             ),
             timeout_seconds=self._timeout_for_model(model),
         )
         data = response.json()
         content_text = _response_output_text(data)
         if not content_text:
-            raise LLMProviderError("OpenAI provider returned an empty file-input completion")
+            raise LLMProviderError("OpenAI provider returned an empty attachment-input completion")
         usage = data.get("usage", {})
         return LLMCompletion(
             content=content_text,

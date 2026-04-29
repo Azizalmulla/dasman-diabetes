@@ -38,6 +38,7 @@ const TOOL_TO_MODE = {
   datasets: "dataset_explorer",
   imaging: "imaging_assistant",
   "pdf-intelligence": "pdf_intelligence",
+  "combined-attachments": "combined_attachment_intelligence",
 } as const;
 
 const MODE_LABEL: Record<string, string> = {
@@ -49,6 +50,7 @@ const MODE_LABEL: Record<string, string> = {
   dataset_explorer: "Dataset Explorer",
   imaging_assistant: "Imaging Assistant",
   pdf_intelligence: "PDF Intelligence",
+  combined_attachment_intelligence: "Combined Attachment Intelligence",
 };
 
 const MAX_ATTACHMENTS = 5;
