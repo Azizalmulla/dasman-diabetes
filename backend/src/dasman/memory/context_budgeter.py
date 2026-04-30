@@ -204,6 +204,24 @@ class ContextBudgeter:
                         else []
                     )[:4]
                 ],
+                "imaging_dataset_evidence": [
+                    _compact_mapping(
+                        item,
+                        [
+                            "source_id",
+                            "title",
+                            "imaging_source_type",
+                            "dataset_reuse_opportunity",
+                            "translation_limitation",
+                        ],
+                        280,
+                    )
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("imaging_dataset_evidence")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:3]
+                ],
             },
             "creative_provenance": [
                 _compact_mapping(
@@ -263,6 +281,7 @@ class ContextBudgeter:
                     "year_or_date": source.get("year_or_date"),
                     "evidence_tier": source.get("evidence_tier"),
                     "species_context": source.get("species_context"),
+                    "imaging_source_type": source.get("imaging_source_type"),
                 }
             )
             if len(refs) >= limit:

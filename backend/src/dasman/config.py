@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     open_targets_max_results: int = 6
     monarch_max_results: int = 4
     mgi_max_results: int = 4
+    imaging_dataset_registry_max_results: int = 4
+    bioimage_archive_max_results: int = 3
+    idr_max_results: int = 3
     external_evidence_total_source_cap: int = 12
     external_tool_timeout_seconds: float = 10.0
     max_agent_prompt_chars: int = 12_000
@@ -157,6 +160,12 @@ class Settings(BaseSettings):
             raise RuntimeError("MONARCH_MAX_RESULTS must not be negative")
         if self.mgi_max_results < 0:
             raise RuntimeError("MGI_MAX_RESULTS must not be negative")
+        if self.imaging_dataset_registry_max_results < 0:
+            raise RuntimeError("IMAGING_DATASET_REGISTRY_MAX_RESULTS must not be negative")
+        if self.bioimage_archive_max_results < 0:
+            raise RuntimeError("BIOIMAGE_ARCHIVE_MAX_RESULTS must not be negative")
+        if self.idr_max_results < 0:
+            raise RuntimeError("IDR_MAX_RESULTS must not be negative")
         if self.max_agent_prompt_chars <= 0:
             raise RuntimeError("MAX_AGENT_PROMPT_CHARS must be greater than zero")
         if self.max_llm_payload_chars <= 0:

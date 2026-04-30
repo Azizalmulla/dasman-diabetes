@@ -66,9 +66,18 @@ EVIDENCE_TIERS = {
     "animal_model_evidence",
     "in_vitro_cell_evidence",
     "mechanism_evidence",
+    "imaging_dataset_evidence",
     "speculative_testable_hypothesis",
 }
 SPECIES_CONTEXTS = {"human", "mouse", "rat", "cell", "mixed", "unknown"}
+IMAGING_SOURCE_TYPES = {
+    "retinal_dataset",
+    "oct_dataset",
+    "microscopy_dataset",
+    "histology_dataset",
+    "animal_imaging_dataset",
+    "biological_imaging_dataset",
+}
 CREATIVE_LEAP_TYPES = {
     "mechanism_bridge",
     "population_context",
@@ -1813,6 +1822,18 @@ def _normalize_evidence_ledger(
                     or evidence_context["translation_limitation"]
                     or ""
                 ).strip(),
+                "dataset_reuse_opportunity": str(
+                    item.get("dataset_reuse_opportunity")
+                    or evidence_context["dataset_reuse_opportunity"]
+                    or ""
+                ).strip(),
+                "imaging_source_type": _allowed_value(
+                    item.get("imaging_source_type") or evidence_context["imaging_source_type"],
+                    allowed=IMAGING_SOURCE_TYPES,
+                    fallback=evidence_context["imaging_source_type"],
+                )
+                if (item.get("imaging_source_type") or evidence_context["imaging_source_type"])
+                else "",
             }
         )
     return normalized[:12]
@@ -2123,10 +2144,22 @@ def _evidence_context_for_source_ids(
         for source_id in source_ids
         if source_id in by_id and by_id[source_id].translation_limitation
     ]
+    reuse_opportunities = [
+        by_id[source_id].dataset_reuse_opportunity
+        for source_id in source_ids
+        if source_id in by_id and by_id[source_id].dataset_reuse_opportunity
+    ]
+    imaging_types = [
+        by_id[source_id].imaging_source_type
+        for source_id in source_ids
+        if source_id in by_id and by_id[source_id].imaging_source_type
+    ]
     return {
         "evidence_tier": _dominant_evidence_tier(tiers),
         "species_context": _dominant_species_context(species),
         "translation_limitation": " ".join(dict.fromkeys(limitations))[:800],
+        "dataset_reuse_opportunity": " ".join(dict.fromkeys(reuse_opportunities))[:800],
+        "imaging_source_type": imaging_types[0] if imaging_types else "",
     }
 
 
@@ -2138,6 +2171,7 @@ def _dominant_evidence_tier(tiers: list[str]) -> str:
         "animal_model_evidence",
         "in_vitro_cell_evidence",
         "mechanism_evidence",
+        "imaging_dataset_evidence",
         "speculative_testable_hypothesis",
     ]
     for tier in order:
@@ -3265,6 +3299,10 @@ def _evidence_items_from_output(output: dict[str, Any]) -> list[ExternalEvidence
                 evidence_tier=item.get("evidence_tier") or "mechanism_evidence",
                 species_context=item.get("species_context") or "unknown",
                 translation_limitation=item.get("translation_limitation"),
+                imaging_source_type=item.get("imaging_source_type"),
+                dataset_reuse_opportunity=item.get("dataset_reuse_opportunity"),
+                access_notes=item.get("access_notes"),
+                license_notes=item.get("license_notes"),
             )
         )
     return items
@@ -4264,6 +4302,10 @@ def _render_evidence_ledger(items: Any) -> list[str]:
             lines.append(f"  Does not prove: {item.get('what_it_does_not_prove')}")
         if item.get("translation_limitation"):
             lines.append(f"  Translation limitation: {item.get('translation_limitation')}")
+        if item.get("dataset_reuse_opportunity"):
+            lines.append(f"  Dataset reuse opportunity: {item.get('dataset_reuse_opportunity')}")
+        if item.get("imaging_source_type"):
+            lines.append(f"  Imaging source type: {item.get('imaging_source_type')}")
     return lines or ["- No evidence ledger was produced."]
 
 
@@ -4515,6 +4557,8 @@ def _render_sources(sources: Any) -> list[str]:
             details.append(f"tier: {evidence_tier}")
         if species_context:
             details.append(f"species: {species_context}")
+        if source.get("imaging_source_type"):
+            details.append(f"imaging: {source.get('imaging_source_type')}")
         source_id = source.get("source_id")
         if source_id:
             details.insert(0, f"source_id: {source_id}")

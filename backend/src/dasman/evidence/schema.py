@@ -11,15 +11,27 @@ SourceType = Literal[
     "open_targets",
     "monarch",
     "mgi",
+    "imaging_dataset_registry",
+    "bioimage_archive",
+    "idr",
 ]
 EvidenceTier = Literal[
     "human_evidence",
     "animal_model_evidence",
     "in_vitro_cell_evidence",
     "mechanism_evidence",
+    "imaging_dataset_evidence",
     "speculative_testable_hypothesis",
 ]
 SpeciesContext = Literal["human", "mouse", "rat", "cell", "mixed", "unknown"]
+ImagingSourceType = Literal[
+    "retinal_dataset",
+    "oct_dataset",
+    "microscopy_dataset",
+    "histology_dataset",
+    "animal_imaging_dataset",
+    "biological_imaging_dataset",
+]
 
 
 @dataclass(frozen=True)
@@ -41,6 +53,10 @@ class ExternalEvidenceItem:
     evidence_tier: EvidenceTier = "mechanism_evidence"
     species_context: SpeciesContext = "unknown"
     translation_limitation: str | None = None
+    imaging_source_type: ImagingSourceType | None = None
+    dataset_reuse_opportunity: str | None = None
+    access_notes: str | None = None
+    license_notes: str | None = None
     retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def to_dict(self) -> dict:

@@ -94,7 +94,10 @@ export type EvidenceSource = {
     | "clinical_trials"
     | "open_targets"
     | "monarch"
-    | "mgi";
+    | "mgi"
+    | "imaging_dataset_registry"
+    | "bioimage_archive"
+    | "idr";
   source_name: string;
   title: string;
   abstract_or_summary: string | null;
@@ -113,9 +116,21 @@ export type EvidenceSource = {
     | "animal_model_evidence"
     | "in_vitro_cell_evidence"
     | "mechanism_evidence"
+    | "imaging_dataset_evidence"
     | "speculative_testable_hypothesis";
   species_context: "human" | "mouse" | "rat" | "cell" | "mixed" | "unknown";
   translation_limitation: string | null;
+  imaging_source_type:
+    | "retinal_dataset"
+    | "oct_dataset"
+    | "microscopy_dataset"
+    | "histology_dataset"
+    | "animal_imaging_dataset"
+    | "biological_imaging_dataset"
+    | null;
+  dataset_reuse_opportunity: string | null;
+  access_notes: string | null;
+  license_notes: string | null;
   retrieved_at: string;
 };
 

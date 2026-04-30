@@ -2,8 +2,11 @@ import httpx
 import pytest
 
 from dasman.evidence.adapters import (
+    BioImageArchiveAdapter,
     ClinicalTrialsAdapter,
     ExternalEvidenceToolset,
+    IDRAdapter,
+    ImagingDatasetRegistryAdapter,
     MGIAdapter,
     MonarchAdapter,
     OpenTargetsAdapter,
@@ -302,6 +305,85 @@ async def test_mgi_adapter_normalizes_mousemine_results() -> None:
     assert items[0].external_id == "J:6323"
     assert items[0].species_context == "mouse"
     assert items[0].evidence_tier in {"animal_model_evidence", "mechanism_evidence"}
+
+
+@pytest.mark.asyncio
+async def test_imaging_dataset_registry_returns_retinal_reuse_opportunities() -> None:
+    adapter = ImagingDatasetRegistryAdapter()
+
+    items = await adapter.search(
+        query="diabetic retinopathy retinal imaging validation",
+        max_results=2,
+        timeout_seconds=2,
+    )
+
+    assert items[0].source_type == "imaging_dataset_registry"
+    assert items[0].evidence_tier == "imaging_dataset_evidence"
+    assert items[0].imaging_source_type == "retinal_dataset"
+    assert items[0].species_context == "human"
+    assert "research resources" in (items[0].translation_limitation or "")
+    assert items[0].dataset_reuse_opportunity
+    assert items[0].license_notes
+
+
+@pytest.mark.asyncio
+async def test_bioimage_archive_adapter_normalizes_biological_imaging_studies() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "hits": [
+                    {
+                        "accession": "S-BIAD123",
+                        "title": "Mouse pancreatic islet fluorescence microscopy",
+                        "description": "Confocal microscopy of mouse beta-cell tissue sections.",
+                    }
+                ]
+            },
+        )
+
+    adapter = BioImageArchiveAdapter(transport_factory=lambda: httpx.MockTransport(handler))
+    items = await adapter.search(query="diabetes islet microscopy", max_results=1, timeout_seconds=2)
+
+    assert items[0].source_type == "bioimage_archive"
+    assert items[0].evidence_tier == "imaging_dataset_evidence"
+    assert items[0].imaging_source_type in {
+        "animal_imaging_dataset",
+        "histology_dataset",
+        "microscopy_dataset",
+    }
+    assert items[0].species_context == "mouse"
+    assert "not diagnostic tools" in (items[0].translation_limitation or "")
+
+
+@pytest.mark.asyncio
+async def test_idr_adapter_normalizes_image_metadata_as_dataset_discovery() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "results": {
+                    "results": [
+                        {
+                            "id": 42,
+                            "key_values": [
+                                {"name": "Study Title", "value": "Human cell insulin imaging screen"},
+                                {"name": "Organism", "value": "Homo sapiens"},
+                                {"name": "Imaging Method", "value": "fluorescence microscopy"},
+                            ],
+                        }
+                    ]
+                }
+            },
+        )
+
+    adapter = IDRAdapter(transport_factory=lambda: httpx.MockTransport(handler))
+    items = await adapter.search(query="insulin cell imaging", max_results=1, timeout_seconds=2)
+
+    assert items[0].source_type == "idr"
+    assert items[0].evidence_tier == "imaging_dataset_evidence"
+    assert items[0].imaging_source_type == "microscopy_dataset"
+    assert items[0].dataset_reuse_opportunity
 
 
 @pytest.mark.asyncio

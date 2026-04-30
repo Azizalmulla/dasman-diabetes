@@ -59,6 +59,75 @@ query OpenTargetsDiseaseTargets($efoId: String!, $size: Int!) {
 }
 """
 
+IMAGING_DATASET_REGISTRY: list[dict[str, str]] = [
+    {
+        "name": "EyePACS Diabetic Retinopathy Detection",
+        "source_type": "retinal_dataset",
+        "summary": (
+            "Large public fundus photograph dataset used for diabetic retinopathy grading "
+            "research and algorithm development."
+        ),
+        "url": "https://www.kaggle.com/c/diabetic-retinopathy-detection",
+        "species": "human",
+        "access_notes": "Available through Kaggle competition/data access workflow.",
+        "license_notes": "Reuse is governed by Kaggle competition/data terms; verify permitted use before analysis.",
+    },
+    {
+        "name": "Messidor / Messidor-2",
+        "source_type": "retinal_dataset",
+        "summary": (
+            "Public retinal fundus datasets with diabetic retinopathy grading annotations used "
+            "for screening and algorithm validation research."
+        ),
+        "url": "https://www.adcis.net/en/third-party/messidor/",
+        "species": "human",
+        "access_notes": "Access details are provided by the Messidor dataset host.",
+        "license_notes": "Dataset terms must be verified with the host before reuse.",
+    },
+    {
+        "name": "APTOS 2019 Blindness Detection",
+        "source_type": "retinal_dataset",
+        "summary": "Kaggle-hosted retinal image dataset for diabetic retinopathy severity research.",
+        "url": "https://www.kaggle.com/c/aptos2019-blindness-detection",
+        "species": "human",
+        "access_notes": "Available through Kaggle competition/data access workflow.",
+        "license_notes": "Reuse is governed by Kaggle competition/data terms; verify permitted use before analysis.",
+    },
+    {
+        "name": "IDRiD",
+        "source_type": "retinal_dataset",
+        "summary": (
+            "Indian Diabetic Retinopathy Image Dataset with fundus images and annotations for "
+            "retinopathy lesion and disease grading research."
+        ),
+        "url": "https://idrid.grand-challenge.org/",
+        "species": "human",
+        "access_notes": "Available through the IDRiD Grand Challenge site.",
+        "license_notes": "Reuse terms must be verified through the challenge/dataset host.",
+    },
+    {
+        "name": "DDR Dataset",
+        "source_type": "retinal_dataset",
+        "summary": "Diabetic retinopathy fundus image dataset for lesion and DR grading research.",
+        "url": "https://github.com/nkicsl/DDR-dataset",
+        "species": "human",
+        "access_notes": "Dataset access information is provided by the DDR dataset maintainers.",
+        "license_notes": "Verify current license and access terms before reuse.",
+    },
+    {
+        "name": "Retinal OCT Images (Kermany OCT)",
+        "source_type": "oct_dataset",
+        "summary": (
+            "Retinal OCT dataset commonly used for ophthalmic image classification research, "
+            "including diabetic macular edema examples."
+        ),
+        "url": "https://data.mendeley.com/datasets/rscbjbr9sj/2",
+        "species": "human",
+        "access_notes": "Available through Mendeley Data.",
+        "license_notes": "Verify the current Mendeley Data license and citation requirements before reuse.",
+    },
+]
+
 
 class EvidenceToolError(Exception):
     pass
@@ -608,6 +677,108 @@ class MGIAdapter(BaseHTTPAdapter):
         return items
 
 
+class ImagingDatasetRegistryAdapter(ExternalEvidenceAdapter):
+    tool_name = "imaging_dataset_registry"
+    source_type: SourceType = "imaging_dataset_registry"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        del timeout_seconds
+        query_terms = _imaging_query_terms(query)
+        scored: list[tuple[int, dict[str, str]]] = []
+        for entry in IMAGING_DATASET_REGISTRY:
+            haystack = " ".join(
+                [entry["name"], entry["source_type"], entry["summary"], entry.get("species", "")]
+            ).lower()
+            score = sum(1 for term in query_terms if term in haystack)
+            if score > 0 or _query_mentions_retinal_imaging(query):
+                scored.append((score, entry))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        now = datetime.now(UTC)
+        return [
+            _normalize_curated_imaging_dataset(entry, now=now, query=query)
+            for _, entry in scored[:max_results]
+        ]
+
+
+class BioImageArchiveAdapter(BaseHTTPAdapter):
+    tool_name = "bioimage_archive_search"
+    source_type: SourceType = "bioimage_archive"
+    search_url = "https://www.ebi.ac.uk/biostudies/api/v1/search"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        cache_key = self._cache_key(query, max_results)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+        data = await self._get_json(
+            self.search_url,
+            params={"query": _bioimage_query(query), "pageSize": max_results},
+            timeout_seconds=timeout_seconds,
+        )
+        studies = data.get("hits") or data.get("content") or data.get("studies") or []
+        now = datetime.now(UTC)
+        items = [
+            item
+            for item in (
+                _normalize_bioimage_study(study, now=now, query=query)
+                for study in (studies if isinstance(studies, list) else [])
+            )
+            if item is not None
+        ][:max_results]
+        self.cache.set(cache_key, items)
+        return items
+
+
+class IDRAdapter(BaseHTTPAdapter):
+    tool_name = "idr_image_search"
+    source_type: SourceType = "idr"
+    search_url = "https://idr.openmicroscopy.org/searchengine/api/v1/resources/image/search/"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        cache_key = self._cache_key(query, max_results)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+        now = datetime.now(UTC)
+        items: list[ExternalEvidenceItem] = []
+        seen: set[str] = set()
+        for key, value in _idr_queries(query):
+            data = await self._get_json(
+                self.search_url,
+                params={"key": key, "value": value},
+                timeout_seconds=timeout_seconds,
+            )
+            for result in _idr_results(data):
+                item = _normalize_idr_image_result(result, now=now, query=query)
+                if item is None or item.source_key in seen:
+                    continue
+                seen.add(item.source_key)
+                items.append(item)
+                if len(items) >= max_results:
+                    self.cache.set(cache_key, items)
+                    return items
+        self.cache.set(cache_key, items)
+        return items
+
+
 class ClinicalTrialsAdapter(BaseHTTPAdapter):
     tool_name = "clinical_trials_search"
     source_type: SourceType = "clinical_trials"
@@ -691,6 +862,9 @@ def build_default_evidence_toolset(
     open_targets_max_results: int,
     monarch_max_results: int,
     mgi_max_results: int,
+    imaging_dataset_registry_max_results: int,
+    bioimage_archive_max_results: int,
+    idr_max_results: int,
     timeout_seconds: float,
     ncbi_email: str | None = None,
     ncbi_tool: str | None = None,
@@ -708,6 +882,9 @@ def build_default_evidence_toolset(
             OpenTargetsAdapter(),
             MonarchAdapter(),
             MGIAdapter(),
+            ImagingDatasetRegistryAdapter(),
+            BioImageArchiveAdapter(),
+            IDRAdapter(),
             ClinicalTrialsAdapter(),
         ],
         timeout_seconds=timeout_seconds,
@@ -718,6 +895,9 @@ def build_default_evidence_toolset(
             "open_targets": open_targets_max_results,
             "monarch": monarch_max_results,
             "mgi": mgi_max_results,
+            "imaging_dataset_registry": imaging_dataset_registry_max_results,
+            "bioimage_archive": bioimage_archive_max_results,
+            "idr": idr_max_results,
         },
     )
 
@@ -996,6 +1176,148 @@ def _normalize_mgi_search_result(
     )
 
 
+def _normalize_curated_imaging_dataset(
+    entry: dict[str, str],
+    *,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem:
+    imaging_source_type = entry["source_type"]
+    species_context = entry.get("species", "unknown")
+    title = entry["name"]
+    return ExternalEvidenceItem(
+        source_type="imaging_dataset_registry",
+        source_name="Curated Imaging Dataset Registry",
+        title=title,
+        abstract_or_summary=entry["summary"],
+        url=entry.get("url"),
+        external_id=_slug(title),
+        journal_or_venue="Curated imaging dataset registry",
+        relevance_reason=(
+            "Curated retinal/OCT imaging dataset entry returned for research dataset discovery. "
+            f"Query: {query}"
+        ),
+        evidence_tier="imaging_dataset_evidence",
+        species_context=species_context,  # type: ignore[arg-type]
+        translation_limitation=_imaging_translation_limitation(imaging_source_type, species_context),
+        imaging_source_type=imaging_source_type,  # type: ignore[arg-type]
+        dataset_reuse_opportunity=(
+            "Potential reusable public imaging dataset for feasibility checks, benchmarking, or "
+            "external validation if access terms and cohort relevance fit the research question."
+        ),
+        access_notes=entry.get("access_notes"),
+        license_notes=entry.get("license_notes"),
+        retrieved_at=now,
+    )
+
+
+def _normalize_bioimage_study(
+    study: dict[str, Any],
+    *,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem | None:
+    accession = _clean_text(
+        study.get("accession")
+        or study.get("accno")
+        or study.get("id")
+        or study.get("accessionNumber")
+    )
+    title = _clean_text(study.get("title") or study.get("name"))
+    if not title and not accession:
+        return None
+    summary = _clean_text(
+        study.get("description")
+        or study.get("abstract")
+        or study.get("summary")
+        or study.get("content")
+    )
+    text = f"{title or ''} {summary or ''} {query}"
+    imaging_source_type = _imaging_source_type_for_text(text, default="biological_imaging_dataset")
+    species_context = _species_context_for_source(
+        source_type="bioimage_archive",
+        title=title,
+        summary=summary,
+    )
+    return ExternalEvidenceItem(
+        source_type="bioimage_archive",
+        source_name="BioImage Archive",
+        title=title or f"BioImage Archive study {accession}",
+        abstract_or_summary=summary,
+        url=f"https://www.ebi.ac.uk/biostudies/bioimages/studies/{accession}" if accession else None,
+        external_id=accession,
+        journal_or_venue="BioImage Archive",
+        relevance_reason=(
+            "BioImage Archive result returned for biological imaging dataset discovery. "
+            f"Query: {query}"
+        ),
+        evidence_tier="imaging_dataset_evidence",
+        species_context=species_context,  # type: ignore[arg-type]
+        translation_limitation=_imaging_translation_limitation(
+            imaging_source_type,
+            species_context,
+        ),
+        imaging_source_type=imaging_source_type,  # type: ignore[arg-type]
+        dataset_reuse_opportunity=(
+            "Potential reusable biological imaging dataset for mechanism exploration, method "
+            "development, or validation if metadata, access, and licensing are appropriate."
+        ),
+        access_notes="Use BioImage Archive study access/download links; verify files and metadata before reuse.",
+        license_notes="License and reuse terms must be verified on the BioImage Archive study page.",
+        retrieved_at=now,
+    )
+
+
+def _normalize_idr_image_result(
+    result: dict[str, Any],
+    *,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem | None:
+    image_id = result.get("id") or result.get("image_id")
+    key_values = result.get("key_values")
+    annotations = _idr_key_values(key_values)
+    title = (
+        annotations.get("Study Title")
+        or annotations.get("Dataset Name")
+        or annotations.get("Name")
+        or (f"IDR image result {image_id}" if image_id is not None else None)
+    )
+    if not title:
+        return None
+    text = " ".join([title, *annotations.values(), query])
+    imaging_source_type = _imaging_source_type_for_text(text, default="biological_imaging_dataset")
+    species_context = _species_context_for_source(source_type="idr", title=title, summary=text)
+    external_id = str(image_id) if image_id is not None else _slug(title)
+    return ExternalEvidenceItem(
+        source_type="idr",
+        source_name="Image Data Resource",
+        title=title,
+        abstract_or_summary=_compact_annotation_summary(annotations),
+        url=f"https://idr.openmicroscopy.org/webclient/?show=image-{external_id}",
+        external_id=external_id,
+        journal_or_venue="Image Data Resource",
+        relevance_reason=(
+            "IDR image metadata result returned for biological imaging dataset discovery. "
+            f"Query: {query}"
+        ),
+        evidence_tier="imaging_dataset_evidence",
+        species_context=species_context,  # type: ignore[arg-type]
+        translation_limitation=_imaging_translation_limitation(
+            imaging_source_type,
+            species_context,
+        ),
+        imaging_source_type=imaging_source_type,  # type: ignore[arg-type]
+        dataset_reuse_opportunity=(
+            "Potential reusable IDR imaging resource for microscopy, phenotype, or biological "
+            "mechanism exploration if study-level metadata and licensing fit."
+        ),
+        access_notes="IDR exposes public image metadata and viewers; verify study-level files before reuse.",
+        license_notes="IDR website states CC BY 4.0 for site content; verify dataset-specific reuse terms.",
+        retrieved_at=now,
+    )
+
+
 def _open_targets_datatype_summary(datatype_scores: Any) -> str | None:
     if not isinstance(datatype_scores, list):
         return None
@@ -1037,6 +1359,147 @@ def _mgi_query(query: str) -> str:
     if any(term in lowered for term in ("mouse", "mice", "murine", "rodent", "rat", "model")):
         return query
     return f"{query} mouse model diabetes phenotype"
+
+
+def _imaging_query_terms(query: str) -> list[str]:
+    return [
+        term
+        for term in query.lower().replace("/", " ").replace("-", " ").split()
+        if len(term) >= 3
+    ]
+
+
+def _query_mentions_retinal_imaging(query: str) -> bool:
+    lowered = query.lower()
+    return any(
+        term in lowered
+        for term in (
+            "retina",
+            "retinal",
+            "retinopathy",
+            "fundus",
+            "oct",
+            "macular",
+            "dme",
+            "eye",
+            "ophthalm",
+        )
+    )
+
+
+def _bioimage_query(query: str) -> str:
+    lowered = query.lower()
+    imaging_terms = ["microscopy", "histology", "cell imaging", "bioimage", "animal imaging"]
+    if any(term in lowered for term in imaging_terms):
+        return query
+    return f"{query} microscopy OR histology OR bioimage"
+
+
+def _idr_queries(query: str) -> list[tuple[str, str]]:
+    terms = _imaging_query_terms(query)
+    preferred = [
+        term
+        for term in terms
+        if term
+        in {
+            "diabetes",
+            "insulin",
+            "glucose",
+            "retina",
+            "retinal",
+            "kidney",
+            "nephropathy",
+            "neuropathy",
+            "obesity",
+            "islet",
+            "beta",
+            "cell",
+        }
+    ]
+    values = preferred[:2] or terms[:2] or ["diabetes"]
+    return [("Gene Symbol", value.upper()) for value in values] + [
+        ("Phenotype Term Name", value) for value in values
+    ]
+
+
+def _idr_results(data: dict[str, Any]) -> list[dict[str, Any]]:
+    results = data.get("results")
+    if isinstance(results, dict):
+        nested = results.get("results")
+        if isinstance(nested, list):
+            return [item for item in nested if isinstance(item, dict)]
+    if isinstance(results, list):
+        return [item for item in results if isinstance(item, dict)]
+    return []
+
+
+def _idr_key_values(value: Any) -> dict[str, str]:
+    annotations: dict[str, str] = {}
+    if not isinstance(value, list):
+        return annotations
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        name = _clean_text(item.get("name") or item.get("key"))
+        annotation_value = _clean_text(item.get("value") or item.get("Value"))
+        if name and annotation_value:
+            annotations[name] = annotation_value
+    return annotations
+
+
+def _compact_annotation_summary(annotations: dict[str, str]) -> str | None:
+    parts = [f"{key}: {value}" for key, value in list(annotations.items())[:8]]
+    return ". ".join(parts) or None
+
+
+def _imaging_source_type_for_text(
+    text: str,
+    *,
+    default: str,
+) -> str:
+    lowered = text.lower()
+    if any(term in lowered for term in ("oct", "optical coherence", "macular", "dme")):
+        return "oct_dataset"
+    if any(term in lowered for term in ("retina", "retinal", "retinopathy", "fundus")):
+        return "retinal_dataset"
+    if any(term in lowered for term in ("histology", "histological", "tissue section")):
+        return "histology_dataset"
+    if any(term in lowered for term in ("mouse", "mice", "murine", "rat", "zebrafish", "animal")):
+        return "animal_imaging_dataset"
+    if any(term in lowered for term in ("microscopy", "confocal", "fluorescence", "widefield")):
+        return "microscopy_dataset"
+    return default
+
+
+def _imaging_translation_limitation(imaging_source_type: str, species_context: str) -> str:
+    if imaging_source_type in {"retinal_dataset", "oct_dataset"}:
+        return (
+            "Public retinal/OCT datasets are research resources for benchmarking or validation; "
+            "dataset relevance may not equal GCC/Kuwait or local population validity."
+        )
+    if species_context in {"mouse", "rat", "cell"} or imaging_source_type in {
+        "animal_imaging_dataset",
+        "microscopy_dataset",
+        "histology_dataset",
+        "biological_imaging_dataset",
+    }:
+        return (
+            "Biological, microscopy, histology, cell, or animal imaging datasets can support "
+            "mechanism and method development, but they are not diagnostic tools or direct human "
+            "clinical proof."
+        )
+    return (
+        "Imaging datasets support research design and reuse opportunities; clinical and local "
+        "population validity require separate validation."
+    )
+
+
+def _slug(value: str) -> str:
+    return "-".join(
+        part
+        for part in "".join(char.lower() if char.isalnum() else " " for char in value).split()
+        if part
+    )[:120]
 
 
 def _monarch_url(identifier: str | None) -> str | None:
@@ -1083,6 +1546,8 @@ def _evidence_tier_for_source(
     species_context: str | None = None,
 ) -> str:
     text = f"{title or ''} {summary or ''}".lower()
+    if source_type in {"imaging_dataset_registry", "bioimage_archive", "idr"}:
+        return "imaging_dataset_evidence"
     if source_type == "clinical_trials":
         return "human_evidence"
     if source_type == "open_targets":
@@ -1115,6 +1580,16 @@ def _species_context_for_source(
         return "mouse"
     if source_type == "open_targets":
         return "mixed"
+    if source_type in {"imaging_dataset_registry", "bioimage_archive", "idr"}:
+        if any(term in text for term in ("mouse", "mice", "murine")):
+            return "mouse"
+        if " rat" in f" {text}" or "rats" in text:
+            return "rat"
+        if _contains_cell_context(text):
+            return "cell"
+        if any(term in text for term in ("human", "patient", "retinal", "fundus", "oct")):
+            return "human"
+        return "unknown"
     has_human = any(term in text for term in ("human", "patient", "clinical trial"))
     has_mouse = any(term in text for term in ("mouse", "mice", "murine", "db/db", "nod"))
     has_rat = " rat" in f" {text}" or "rats" in text

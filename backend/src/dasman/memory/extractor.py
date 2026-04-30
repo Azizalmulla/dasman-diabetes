@@ -239,6 +239,8 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
                 "species_context": _text(item.get("species_context")),
                 "what_it_does_not_prove": _text(item.get("what_it_does_not_prove")),
                 "translation_limitation": _text(item.get("translation_limitation")),
+                "dataset_reuse_opportunity": _text(item.get("dataset_reuse_opportunity")),
+                "imaging_source_type": _text(item.get("imaging_source_type")),
             }
             for item in (evidence_ledger if isinstance(evidence_ledger, list) else [])[:12]
             if isinstance(item, dict)
@@ -253,6 +255,10 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
                 "evidence_tier": _text(source.get("evidence_tier")),
                 "species_context": _text(source.get("species_context")),
                 "translation_limitation": _text(source.get("translation_limitation")),
+                "imaging_source_type": _text(source.get("imaging_source_type")),
+                "dataset_reuse_opportunity": _text(source.get("dataset_reuse_opportunity")),
+                "access_notes": _text(source.get("access_notes")),
+                "license_notes": _text(source.get("license_notes")),
             }
             for source in source_items[:20]
             if isinstance(source, dict)
@@ -261,6 +267,8 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
         "animal_model_evidence": _sources_by_tier(source_items, "animal_model_evidence"),
         "mechanism_evidence": _sources_by_tier(source_items, "mechanism_evidence"),
         "in_vitro_cell_evidence": _sources_by_tier(source_items, "in_vitro_cell_evidence"),
+        "imaging_dataset_evidence": _sources_by_tier(source_items, "imaging_dataset_evidence"),
+        "dataset_reuse_opportunities": _dataset_reuse_opportunities(source_items, evidence_ledger),
         "translation_limitations": _translation_limitations(source_items, evidence_ledger),
         "open_targets": open_targets,
         "limitations_or_weak_evidence": [
@@ -519,10 +527,44 @@ def _sources_by_tier(source_items: list[Any], tier: str) -> list[dict[str, str]]
             "title": _text(source.get("title")),
             "species_context": _text(source.get("species_context")),
             "translation_limitation": _text(source.get("translation_limitation")),
+            "imaging_source_type": _text(source.get("imaging_source_type")),
+            "dataset_reuse_opportunity": _text(source.get("dataset_reuse_opportunity")),
+            "access_notes": _text(source.get("access_notes")),
+            "license_notes": _text(source.get("license_notes")),
         }
         for source in source_items[:20]
         if isinstance(source, dict) and source.get("evidence_tier") == tier
     ][:10]
+
+
+def _dataset_reuse_opportunities(source_items: list[Any], evidence_ledger: Any) -> list[dict[str, str]]:
+    opportunities = [
+        {
+            "source_id": _text(source.get("source_id")),
+            "title": _text(source.get("title")),
+            "imaging_source_type": _text(source.get("imaging_source_type")),
+            "dataset_reuse_opportunity": _text(source.get("dataset_reuse_opportunity")),
+            "access_notes": _text(source.get("access_notes")),
+            "license_notes": _text(source.get("license_notes")),
+            "translation_limitation": _text(source.get("translation_limitation")),
+        }
+        for source in source_items
+        if isinstance(source, dict) and source.get("dataset_reuse_opportunity")
+    ]
+    opportunities.extend(
+        {
+            "source_id": ",".join(_string_list(item.get("source_ids"))[:4]),
+            "title": _text(item.get("finding")),
+            "imaging_source_type": _text(item.get("imaging_source_type")),
+            "dataset_reuse_opportunity": _text(item.get("dataset_reuse_opportunity")),
+            "access_notes": "",
+            "license_notes": "",
+            "translation_limitation": _text(item.get("translation_limitation")),
+        }
+        for item in (evidence_ledger if isinstance(evidence_ledger, list) else [])
+        if isinstance(item, dict) and item.get("dataset_reuse_opportunity")
+    )
+    return _dedupe_dicts(opportunities, key="source_id", limit=12)
 
 
 def _translation_limitations(source_items: list[Any], evidence_ledger: Any) -> list[str]:
@@ -581,6 +623,18 @@ def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any
         "in_vitro_cell_evidence": _dedupe_dicts(
             list(current.get("in_vitro_cell_evidence") or [])
             + list(previous_map.get("in_vitro_cell_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "imaging_dataset_evidence": _dedupe_dicts(
+            list(current.get("imaging_dataset_evidence") or [])
+            + list(previous_map.get("imaging_dataset_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "dataset_reuse_opportunities": _dedupe_dicts(
+            list(current.get("dataset_reuse_opportunities") or [])
+            + list(previous_map.get("dataset_reuse_opportunities") or []),
             key="source_id",
             limit=12,
         ),

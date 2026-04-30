@@ -134,6 +134,18 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
                 "evidence_tier": "animal_model_evidence",
                 "species_context": "mouse",
                 "translation_limitation": "Animal evidence is not direct human proof.",
+            },
+            {
+                "source_id": "imaging_dataset_registry:eyepacs",
+                "source_type": "imaging_dataset_registry",
+                "title": "EyePACS Diabetic Retinopathy Detection",
+                "evidence_tier": "imaging_dataset_evidence",
+                "species_context": "human",
+                "imaging_source_type": "retinal_dataset",
+                "dataset_reuse_opportunity": "Could benchmark a retina-CGM research idea.",
+                "access_notes": "Available through Kaggle.",
+                "license_notes": "Verify Kaggle terms before reuse.",
+                "translation_limitation": "Public dataset relevance may not equal local validity.",
             }
         ],
         "research_program": {
@@ -152,6 +164,10 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
     assert evidence["open_targets"][0]["external_id"] == "ACE"
     assert evidence["animal_model_evidence"][0]["source_id"] == "mgi:J:1"
     assert evidence["mechanism_evidence"][0]["source_id"] == "opentargets:ACE"
+    assert evidence["imaging_dataset_evidence"][0]["imaging_source_type"] == "retinal_dataset"
+    assert evidence["dataset_reuse_opportunities"][0]["license_notes"] == (
+        "Verify Kaggle terms before reuse."
+    )
     assert any("not direct human proof" in item for item in evidence["translation_limitations"])
     assert strongest["recommended_first_study"] == "Retrospective CGM-UACR cohort study"
 
