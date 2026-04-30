@@ -1,0 +1,511 @@
+import type { AgentRun } from "@/lib/api";
+
+type JsonMap = Record<string, unknown>;
+
+type BriefSection = {
+  title: string;
+  body?: string | null;
+  items?: Array<string | JsonMap>;
+  defaultOpen?: boolean;
+};
+
+const SUPPORTED_MODES = new Set(["discovery", "novelty", "experiment", "report"]);
+
+export function ResearchBrief({ run }: { run: AgentRun }) {
+  const output = finalOutput(run);
+  if (!output || !SUPPORTED_MODES.has(run.mode)) {
+    return null;
+  }
+
+  const brief = briefForRun(run.mode, output);
+  if (!brief) return null;
+
+  return (
+    <div className="rounded-3xl border border-border bg-white p-6 shadow-sm">
+      <div className="border-b border-border pb-5">
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-text-muted">
+          Research Brief
+        </p>
+        <h2 className="mt-2 text-2xl font-semibold leading-tight text-text">{brief.title}</h2>
+        {brief.subtitle ? (
+          <p className="mt-3 max-w-2xl text-[15px] leading-7 text-text-secondary">
+            {brief.subtitle}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="divide-y divide-border">
+        {brief.sections.map((section) => (
+          <BriefSectionView key={section.title} section={section} />
+        ))}
+      </div>
+
+      {brief.details.length ? (
+        <details className="mt-5 rounded-2xl border border-border bg-slate-50 p-4">
+          <summary className="cursor-pointer text-sm font-medium text-text">
+            Sources and Technical Details
+          </summary>
+          <div className="mt-4 space-y-4 text-sm text-text-secondary">
+            {brief.details.map((section) => (
+              <BriefDetailSection key={section.title} section={section} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function BriefSectionView({ section }: { section: BriefSection }) {
+  const hasManyItems = (section.items?.length ?? 0) > 3;
+  const shouldCollapse = hasManyItems && !section.defaultOpen;
+  const content = (
+    <div className="space-y-3">
+      {section.body ? <p className="text-[15px] leading-7 text-text-secondary">{section.body}</p> : null}
+      {section.items?.length ? <BriefItems items={section.items} /> : null}
+    </div>
+  );
+
+  if (shouldCollapse) {
+    return (
+      <details className="py-5">
+        <summary className="cursor-pointer text-sm font-semibold uppercase tracking-[0.14em] text-text">
+          {section.title}
+        </summary>
+        <div className="mt-4">{content}</div>
+      </details>
+    );
+  }
+
+  return (
+    <section className="py-5">
+      <h3 className="text-sm font-semibold uppercase tracking-[0.14em] text-text">
+        {section.title}
+      </h3>
+      <div className="mt-4">{content}</div>
+    </section>
+  );
+}
+
+function BriefItems({ items }: { items: Array<string | JsonMap> }) {
+  return (
+    <div className="space-y-3">
+      {items.map((item, index) => (
+        <div className="rounded-2xl border border-border bg-slate-50 p-4" key={index}>
+          {typeof item === "string" ? (
+            <p className="text-[15px] leading-7 text-text-secondary">{item}</p>
+          ) : (
+            <StructuredItem item={item} />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StructuredItem({ item }: { item: JsonMap }) {
+  const title =
+    text(item.short_title) ||
+    text(item.research_direction) ||
+    text(item.hypothesis_or_direction) ||
+    text(item.modified_idea) ||
+    text(item.gap) ||
+    text(item.finding) ||
+    text(item.test) ||
+    text(item.recommendation) ||
+    text(item.title);
+  const fields = Object.entries(item).filter(
+    ([key, value]) =>
+      !hiddenKey(key) &&
+      Boolean(text(value) || list(value).length),
+  );
+
+  return (
+    <div>
+      {title ? <p className="font-medium leading-6 text-text">{title}</p> : null}
+      <dl className={title ? "mt-3 space-y-2" : "space-y-2"}>
+        {fields.map(([key, value]) => (
+          <div key={key}>
+            <dt className="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">
+              {labelize(key)}
+            </dt>
+            <dd className="mt-1 text-[15px] leading-7 text-text-secondary">
+              {list(value).length ? list(value).join(", ") : text(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function BriefDetailSection({ section }: { section: BriefSection }) {
+  return (
+    <section>
+      <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-text">
+        {section.title}
+      </h4>
+      {section.body ? <p className="mt-2 leading-6">{section.body}</p> : null}
+      {section.items?.length ? (
+        <ul className="mt-2 space-y-2">
+          {section.items.map((item, index) => (
+            <li key={index} className="leading-6">
+              {typeof item === "string" ? item : compactItem(item)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function briefForRun(mode: string, output: JsonMap) {
+  if (mode === "discovery") return discoveryBrief(output);
+  if (mode === "novelty") return noveltyBrief(output);
+  if (mode === "experiment") return experimentBrief(output);
+  if (mode === "report") return reportBrief(output);
+  return null;
+}
+
+function discoveryBrief(output: JsonMap) {
+  const program = record(output.research_program);
+  const hypotheses = records(output.generated_hypotheses);
+  const ledger = records(output.evidence_ledger);
+  const mechanisms = records(output.mechanism_map);
+  const animalEvidence = records(output.sources_used).filter((source) =>
+    ["animal_model_evidence", "in_vitro_cell_evidence", "mechanism_evidence"].includes(
+      text(source.evidence_tier),
+    ),
+  );
+  const imagingSources = records(output.sources_used).filter(
+    (source) => text(source.evidence_tier) === "imaging_dataset_evidence",
+  );
+
+  return cleanBrief({
+    title: text(program.strongest_research_direction) || "Discovery Lab Brief",
+    subtitle: text(output.research_goal_interpretation),
+    sections: [
+      {
+        title: "Core Direction",
+        body: text(program.strongest_research_direction) || text(output.research_goal_interpretation),
+        defaultOpen: true,
+      },
+      {
+        title: "Why It Matters",
+        body: text(program.why_this_direction_wins) || firstText(hypotheses, "why_it_matters"),
+        defaultOpen: true,
+      },
+      {
+        title: "Evidence Signals",
+        items: ledger.map((item) => ({
+          finding: item.finding,
+          evidence_tier: item.evidence_tier,
+          species_context: item.species_context,
+          confidence: item.confidence,
+          what_it_does_not_prove: item.what_it_does_not_prove,
+        })),
+      },
+      {
+        title: "Mechanistic Rationale",
+        items: mechanisms.map((item) => ({
+          mechanism: item.mechanism,
+          pathway_or_process: item.pathway_or_process,
+          relevant_targets_or_genes: item.relevant_targets_or_genes,
+          biomarker_implication: item.biomarker_implication,
+          translation_limitation: item.translation_limitation,
+        })),
+      },
+      {
+        title: "Animal / Translational Evidence",
+        items: animalEvidence.map(sourceCard),
+      },
+      {
+        title: "Imaging Dataset Opportunities",
+        items: imagingSources.map(sourceCard),
+      },
+      {
+        title: "Hypothesis Candidates",
+        items: hypotheses.map((hypothesis) => ({
+          short_title: hypothesis.short_title,
+          hypothesis: hypothesis.hypothesis,
+          hypothesis_type: hypothesis.hypothesis_type,
+          possible_mechanism: hypothesis.possible_mechanism,
+          novelty_angle: hypothesis.novelty_angle,
+          validation_needed: hypothesis.validation_needed,
+        })),
+      },
+      {
+        title: "Translational Gaps",
+        items: [
+          ...records(output.negative_space_gaps).map((gap) => ({
+            gap: gap.gap,
+            research_opportunity: gap.research_opportunity,
+            data_or_search_needed: gap.data_or_search_needed,
+          })),
+          ...records(output.unsupported_or_missing_evidence).map((gap) => ({
+            gap: gap.gap,
+            why_it_matters: gap.why_it_matters,
+            suggested_search_or_data_needed: gap.suggested_search_or_data_needed,
+          })),
+        ],
+      },
+      {
+        title: "Validation Path",
+        items: records(output.validation_ladder).map((item) => ({
+          stage: item.stage,
+          test: item.test,
+          success_criterion: item.success_criterion,
+          failure_signal: item.failure_signal,
+        })),
+      },
+      {
+        title: "Suggested Study Path",
+        body: text(program.recommended_first_study),
+        items: [
+          text(program.minimum_dataset_needed)
+            ? { title: "Minimum Dataset", summary: program.minimum_dataset_needed }
+            : {},
+          text(program.possible_publication_angle)
+            ? { title: "Publication Angle", summary: program.possible_publication_angle }
+            : {},
+        ],
+      },
+      { title: "Next Steps", items: list(output.suggested_next_steps).concat(list(program.next_3_steps)) },
+    ],
+    details: [
+      { title: "Sources", items: records(output.sources_used).map(sourceDetail) },
+      { title: "Tool Warnings", items: list(output.tool_warnings) },
+      { title: "Limitations", items: list(output.overall_limitations) },
+    ],
+  });
+}
+
+function noveltyBrief(output: JsonMap) {
+  const recommendation = record(output.final_recommendation);
+  return cleanBrief({
+    title: "Novelty Radar Brief",
+    subtitle: text(output.idea_interpretation),
+    sections: [
+      {
+        title: "Core Direction",
+        body: text(output.idea_interpretation),
+        defaultOpen: true,
+      },
+      {
+        title: "Why It Matters",
+        body: text(output.novelty_reason) || text(recommendation.reason),
+        defaultOpen: true,
+      },
+      {
+        title: "Evidence Signals",
+        items: records(output.similar_existing_work).map((item) => ({
+          summary: item.summary,
+          similarity_type: item.similarity_type,
+        })),
+      },
+      {
+        title: "Translational Gaps",
+        items: [
+          ...records(output.underexplored_gaps).map((gap) => ({
+            gap: gap.gap,
+            why_it_matters: gap.why_it_matters,
+          })),
+          {
+            title: "GCC / Kuwait Gap",
+            summary: text(record(output.gcc_kuwait_gap).explanation),
+            status: record(output.gcc_kuwait_gap).status,
+          },
+        ],
+      },
+      {
+        title: "Validation Path",
+        items: records(output.suggested_novel_angles).map((angle) => ({
+          modified_idea: angle.modified_idea,
+          why_more_novel: angle.why_more_novel,
+          validation_needed: angle.validation_needed,
+        })),
+      },
+      {
+        title: "Suggested Study Path",
+        body: text(recommendation.reason),
+        items: [{ recommendation: recommendation.recommendation }],
+      },
+    ],
+    details: [
+      { title: "Sources", items: records(output.sources_used).map(sourceDetail) },
+      { title: "Tool Warnings", items: list(output.tool_warnings) },
+    ],
+  });
+}
+
+function experimentBrief(output: JsonMap) {
+  return cleanBrief({
+    title: text(output.study_title) || "Experiment Designer Brief",
+    subtitle: text(output.research_question),
+    sections: [
+      { title: "Core Direction", body: text(output.hypothesis), defaultOpen: true },
+      { title: "Why It Matters", body: text(output.background_rationale), defaultOpen: true },
+      {
+        title: "Evidence Signals",
+        items: records(output.evidence_backed_design_notes).map((item) => ({ note: item.note })),
+      },
+      {
+        title: "Hypothesis Candidates",
+        items: [{ hypothesis: output.hypothesis, study_design_type: output.study_design_type }],
+      },
+      {
+        title: "Validation Path",
+        items: [
+          { title: "Primary Outcome", summary: output.primary_outcome },
+          { title: "Analysis Plan", summary: output.statistical_analysis_plan },
+          { title: "Data Collection", summary: output.data_collection_plan },
+        ],
+      },
+      {
+        title: "Suggested Study Path",
+        items: [
+          { title: "Population", summary: output.target_population },
+          { title: "Exposure / Intervention", summary: output.exposure_or_intervention },
+          { title: "Comparator", summary: output.comparator_or_control },
+          { title: "Expected Contribution", summary: output.expected_contribution },
+        ],
+      },
+      { title: "Translational Gaps", items: list(output.limitations).concat(list(output.feasibility_risks)) },
+      { title: "Next Steps", items: list(output.next_steps) },
+    ],
+    details: [
+      { title: "Variables", items: records(output.variables_to_collect) },
+      { title: "Confounders", items: records(output.confounders_to_control) },
+      { title: "Sources", items: records(output.sources_used).map(sourceDetail) },
+      { title: "Tool Warnings", items: list(output.tool_warnings) },
+    ],
+  });
+}
+
+function reportBrief(output: JsonMap) {
+  return cleanBrief({
+    title: text(output.report_title) || "Report Builder Brief",
+    subtitle: text(output.objective),
+    sections: [
+      { title: "Core Direction", body: text(output.objective), defaultOpen: true },
+      { title: "Why It Matters", body: text(output.executive_summary), defaultOpen: true },
+      { title: "Evidence Signals", body: text(output.evidence_summary) },
+      { title: "Hypothesis Candidates", body: text(output.hypothesis_or_research_question) },
+      { title: "Translational Gaps", body: text(output.research_gap), items: list(output.limitations) },
+      { title: "Validation Path", body: text(output.methods_or_study_design) },
+      { title: "Suggested Study Path", body: text(output.expected_contribution) },
+      { title: "Next Steps", items: list(output.next_steps) },
+    ],
+    details: [
+      { title: "References / Sources", items: records(output.references_or_sources_used).map(sourceDetail) },
+      { title: "Ethics / Privacy", items: list(output.ethical_or_privacy_notes) },
+      { title: "Tool Warnings", items: list(output.tool_warnings) },
+      { title: "Overall Limitations", items: list(output.overall_limitations) },
+    ],
+  });
+}
+
+function finalOutput(run: AgentRun): JsonMap | null {
+  const step = [...run.steps]
+    .reverse()
+    .find((item) => item.agent_name === "final_response" && item.output_json);
+  return step?.output_json ?? null;
+}
+
+function sourceCard(source: JsonMap): JsonMap {
+  return {
+    title: source.title,
+    source_type: source.source_type,
+    evidence_tier: source.evidence_tier,
+    species_context: source.species_context,
+    imaging_source_type: source.imaging_source_type,
+    dataset_reuse_opportunity: source.dataset_reuse_opportunity,
+    translation_limitation: source.translation_limitation,
+  };
+}
+
+function sourceDetail(source: JsonMap): JsonMap {
+  return {
+    title: source.title,
+    source_type: source.source_type,
+    evidence_tier: source.evidence_tier,
+    species_context: source.species_context,
+    imaging_source_type: source.imaging_source_type,
+    access_notes: source.access_notes,
+    license_notes: source.license_notes,
+    translation_limitation: source.translation_limitation,
+  };
+}
+
+function cleanBrief(brief: {
+  title: string;
+  subtitle?: string;
+  sections: BriefSection[];
+  details: BriefSection[];
+}) {
+  return {
+    ...brief,
+    sections: brief.sections.filter(hasSectionContent),
+    details: brief.details.filter(hasSectionContent),
+  };
+}
+
+function hasSectionContent(section: BriefSection) {
+  return Boolean(section.body || section.items?.some((item) => compactItem(item)));
+}
+
+function compactItem(item: string | JsonMap): string {
+  if (typeof item === "string") return item;
+  return Object.entries(item)
+    .filter(([key, value]) => !hiddenKey(key) && Boolean(text(value) || list(value).length))
+    .map(([key, value]) => `${labelize(key)}: ${list(value).length ? list(value).join(", ") : text(value)}`)
+    .join("; ");
+}
+
+function firstText(items: JsonMap[], key: string) {
+  return text(items.find((item) => text(item[key]))?.[key]);
+}
+
+function record(value: unknown): JsonMap {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonMap) : {};
+}
+
+function records(value: unknown): JsonMap[] {
+  return Array.isArray(value) ? value.map(record).filter((item) => Object.keys(item).length) : [];
+}
+
+function list(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(text).filter(Boolean);
+  const valueText = text(value);
+  return valueText ? [valueText] : [];
+}
+
+function text(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function hiddenKey(key: string) {
+  return (
+    key === "source_ids" ||
+    key === "supporting_source_ids" ||
+    key === "ai_reasoning_ids" ||
+    key === "matching_trial_source_ids" ||
+    key === "open_targets_source_ids" ||
+    key === "external_id" ||
+    key === "source_id" ||
+    key === "url" ||
+    key === "doi" ||
+    key === "id" ||
+    key === "title"
+  );
+}
+
+function labelize(value: string) {
+  return value
+    .replaceAll("_", " ")
+    .replaceAll("/", " / ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}

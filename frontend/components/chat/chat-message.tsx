@@ -1,10 +1,22 @@
-import type { Message } from "@/lib/api";
+import type { AgentRun, Message } from "@/lib/api";
 
-type ChatMessageLike = Pick<Message, "role" | "content_md">;
+import { ResearchBrief } from "./research-brief";
 
-export function ChatMessage({ message }: { message: ChatMessageLike }) {
+type ChatMessageLike = Pick<Message, "role" | "content_md"> & {
+  agent_run_id?: string | null;
+};
+
+export function ChatMessage({
+  message,
+  agentRun,
+}: {
+  message: ChatMessageLike;
+  agentRun?: AgentRun | null;
+}) {
   const isUser = message.role === "user";
   const label = isUser ? "You" : message.role === "assistant" ? "Assistant" : message.role;
+  const isWorkflowBrief = !isUser && agentRun && ["discovery", "novelty", "experiment", "report"].includes(agentRun.mode);
+  const isLoadingWorkflow = !isUser && message.agent_run_id && !agentRun;
   return (
     <article className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div className={isUser ? "max-w-[82%] space-y-1" : "w-full space-y-1"}>
@@ -19,10 +31,20 @@ export function ChatMessage({ message }: { message: ChatMessageLike }) {
           className={
             isUser
               ? "rounded-3xl bg-text px-4 py-2.5 text-[15px] leading-relaxed text-canvas shadow-sm"
-              : "whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text"
+              : isWorkflowBrief || isLoadingWorkflow
+                ? ""
+                : "whitespace-pre-wrap break-words text-[15px] leading-relaxed text-text"
           }
         >
-          <div className="whitespace-pre-wrap break-words">{message.content_md}</div>
+          {isWorkflowBrief ? (
+            <ResearchBrief run={agentRun} />
+          ) : isLoadingWorkflow ? (
+            <div className="rounded-3xl border border-border bg-white p-6 text-[15px] text-text-secondary shadow-sm">
+              Loading research brief…
+            </div>
+          ) : (
+            <div className="whitespace-pre-wrap break-words">{message.content_md}</div>
+          )}
         </div>
       </div>
     </article>

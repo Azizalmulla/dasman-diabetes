@@ -81,6 +81,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     setRightPanelTab,
   } = useShell();
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [agentRunsById, setAgentRunsById] = useState<Record<string, AgentRun>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
@@ -89,6 +90,31 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const [runError, setRunError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const loadAgentRunsForMessages = useCallback(async (loadedMessages: Message[], token: string) => {
+    const runIds = Array.from(
+      new Set(
+        loadedMessages
+          .map((message) => message.agent_run_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (!runIds.length) return;
+    const runs = await Promise.all(
+      runIds.map((id) =>
+        apiRequest<{ agent_run: AgentRun }>(`/api/agent-runs/${id}`, { token })
+          .then((response) => response.agent_run)
+          .catch(() => null),
+      ),
+    );
+    setAgentRunsById((current) => {
+      const next = { ...current };
+      for (const run of runs) {
+        if (run) next[run.id] = run;
+      }
+      return next;
+    });
+  }, []);
 
   const loadMessages = useCallback(async () => {
     const token = getAccessToken();
@@ -102,6 +128,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
         { token },
       );
       setMessages(response.messages);
+      void loadAgentRunsForMessages(response.messages, token);
     } catch (err) {
       if (err instanceof Error && err.message === "Invalid authentication credentials") {
         clearAuth();
@@ -110,7 +137,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       }
       setLoadError(err instanceof Error ? err.message : "Could not load messages");
     }
-  }, [router, workspaceId]);
+  }, [loadAgentRunsForMessages, router, workspaceId]);
 
   useEffect(() => {
     const stored = loadLocalTurns(workspaceId);
@@ -318,7 +345,11 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
           ) : (
             <div className="space-y-8">
               {messages.map((message) => (
-                <ChatMessage key={message.id} message={message} />
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  agentRun={message.agent_run_id ? agentRunsById[message.agent_run_id] : null}
+                />
               ))}
               {localTurns.map((turn) => (
                 <ChatMessage key={turn.id} message={turn} />
