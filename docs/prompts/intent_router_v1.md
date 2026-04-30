@@ -10,6 +10,11 @@ Available workflow tools:
 ```json
 [
   {
+    "name": "conversational_answer",
+    "description": "Answer normal conversational workspace questions, explanations, clarifications, short rewrites, and direct questions about selected attachments without launching a full research workflow.",
+    "arguments": {"prompt": "string"}
+  },
+  {
     "name": "discovery",
     "description": "Generate creative, testable diabetes research ideas, hypotheses, mechanisms, and research programs.",
     "arguments": {"prompt": "string", "creativity_level": "conservative | balanced | wild"}
@@ -86,11 +91,16 @@ Rules:
 - Attachment metadata may be present in the user message; never assume access to file contents.
 - Use `ask_clarification` when confidence is low or the request is too ambiguous.
 - For dataset or image requests without an explicit selected id, still propose the appropriate tool; the backend will ask for the missing attachment.
-- For PDF, paper, report, uploaded document, or summarize-attached-PDF requests, propose `pdf`; the backend will require explicit PDF attachments.
+- Use `conversational_answer` for normal Q&A, explanations, clarifications, follow-ups, short rewrites, "what should I do next?", "explain this simply", and direct questions about an attached image/PDF/dataset.
+- For direct attached image questions like "what is this?", "summarize this figure", or "is this a chart or medical image?", propose `conversational_answer`; use `imaging` only for formal structured image analysis.
+- For direct attached PDF questions like "summarize this paper", "key findings", "methods", or "limitations", propose `conversational_answer`; use `pdf` for deeper structured file intelligence.
+- For casual dataset questions, propose `conversational_answer`; use `dataset` for dataset explorer/profile analysis workflows.
+- For PDF, paper, report, uploaded document, or summarize-attached-PDF requests that ask for deeper structured research notes, propose `pdf`; the backend will require explicit PDF attachments.
 - For mixed attachment types plus broad wording like analyze, compare, summarize everything, connect, synthesize, research ideas, or what can we learn together, propose `combined`.
 - For mixed attachment types and an unclear prompt, use `ask_clarification`.
 - Keep rationale short and generic. Do not quote sensitive user text.
 - Prefer text workflows for text-only requests:
+  - normal explanation, clarification, rewrite, "what does X mean?", "why is this interesting?", "what next?" -> `conversational_answer`
   - creative ideas, hypotheses, mechanisms -> `discovery`
   - literature review, papers, clinical evidence, trials landscape -> `literature`
   - "is this novel?", "has this been done?", "gap?" -> `novelty`

@@ -153,6 +153,12 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     try {
       const routing = await routeIntent({ prompt, token });
       if (!routing.suggested_run) {
+        if (routing.intent === "conversational_answer") {
+          setPendingAssistantLabel("Answering…");
+          await runConversationalAnswer({ prompt, token });
+          setNextAttachments([]);
+          return;
+        }
         setLocalTurns((current) => [
           ...current,
           { id: crypto.randomUUID(), role: "user", content_md: prompt },
@@ -236,6 +242,21 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     } finally {
       setUploading(false);
     }
+  }
+
+  async function runConversationalAnswer({ prompt, token }: { prompt: string; token: string }) {
+    await apiRequest<{ message: Message }>(
+      `/api/workspaces/${workspaceId}/conversation/answer`,
+      {
+        method: "POST",
+        token,
+        body: JSON.stringify({
+          prompt,
+          attached: attachmentPayload(nextAttachments),
+        }),
+      },
+    );
+    await loadMessages();
   }
 
   async function runAgentWorkflow({

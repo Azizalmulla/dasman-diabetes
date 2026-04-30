@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from dasman.api.routers import agent_runs as agent_runs_router
+from dasman.api.routers.conversation import get_llm_registry as get_conversation_llm_registry
 from dasman.api.routers.agent_runs import get_llm_registry, get_prompt_registry
 from dasman.agents.orchestrator import _normalize_literature_output
 from dasman.config import Settings
@@ -42,9 +43,13 @@ class FakeLLMProvider:
         messages: list[LLMMessage],
         response_format: str | None = None,
         temperature: float = 0.2,
+        model_role: str | None = None,
     ) -> LLMCompletion:
+        del model_role
         system_prompt = messages[0].content
-        if "Router Prompt" in system_prompt:
+        if "conversational AI research partner" in system_prompt:
+            content = "CGM variability means how much glucose readings fluctuate over time."
+        elif "Router Prompt" in system_prompt:
             content = '{"workflow":"discovery_lab","research_goal":"interpreted","reason":"test"}'
         elif "Literature Planner Prompt" in system_prompt:
             content = """
@@ -378,7 +383,9 @@ class FailingLLMProvider:
         messages: list[LLMMessage],
         response_format: str | None = None,
         temperature: float = 0.2,
+        model_role: str | None = None,
     ) -> LLMCompletion:
+        del model_role
         raise LLMProviderError("provider failed")
 
 
@@ -432,6 +439,7 @@ async def client(sessionmaker_fixture: async_sessionmaker) -> AsyncIterator[Asyn
 
     app.dependency_overrides[get_db_session] = override_get_db_session
     app.dependency_overrides[get_llm_registry] = lambda: fake_llm_registry()
+    app.dependency_overrides[get_conversation_llm_registry] = lambda: fake_llm_registry()
     app.dependency_overrides[get_prompt_registry] = lambda: PromptRegistry("docs/prompts")
 
     async with AsyncClient(
@@ -543,6 +551,45 @@ async def test_authorized_user_can_create_and_read_messages(client: AsyncClient)
     assert created.status_code == 200
     assert listed.status_code == 200
     assert listed.json()["messages"][0]["content_md"] == "hello workspace"
+
+
+@pytest.mark.asyncio
+async def test_conversational_question_routes_and_answers_without_agent_run(
+    client: AsyncClient,
+) -> None:
+    admin = await register_user(client, email="conversation@example.com")
+    workspace = await create_workspace(client, admin, name="Conversation")
+
+    intent_response = await client.post(
+        "/api/intent/classify",
+        headers=auth_headers(admin),
+        json={
+            "workspace_id": workspace["id"],
+            "prompt": "What does CGM variability mean?",
+        },
+    )
+
+    assert intent_response.status_code == 200, intent_response.text
+    intent = intent_response.json()
+    assert intent["intent"] == "conversational_answer"
+    assert intent["suggested_run"] is None
+
+    answer_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/conversation/answer",
+        headers=auth_headers(admin),
+        json={"prompt": "What does CGM variability mean?"},
+    )
+
+    assert answer_response.status_code == 200, answer_response.text
+    assert "CGM variability" in answer_response.json()["message"]["content_md"]
+
+    messages = await client.get(
+        f"/api/workspaces/{workspace['id']}/messages",
+        headers=auth_headers(admin),
+    )
+    stored = messages.json()["messages"]
+    assert [message["role"] for message in stored] == ["user", "assistant"]
+    assert all(message["agent_run_id"] is None for message in stored)
 
 
 @pytest.mark.asyncio

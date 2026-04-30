@@ -25,6 +25,7 @@ RUNNABLE_WORKFLOW_TOOLS = TEXT_WORKFLOW_TOOLS | {
 }
 
 ALLOWED_TOOLS = RUNNABLE_WORKFLOW_TOOLS | {
+    IntentTool.CONVERSATIONAL_ANSWER,
     IntentTool.ASK_CLARIFICATION,
 }
 
@@ -100,6 +101,8 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
     tool_name = tool_choice.get("name")
     if not isinstance(tool_name, str):
         raise IntentRouterError("Router response did not include a tool name")
+    if tool_name == "plain_chat":
+        tool_name = IntentTool.CONVERSATIONAL_ANSWER.value
     try:
         tool = IntentTool(normalize_workflow_id(tool_name))
     except ValueError as exc:
@@ -151,6 +154,8 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
         normalized_args["file_id"] = _arg_string(arguments, "file_id")
     elif tool == IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE:
         normalized_args["attachment_ids"] = arguments.get("attachment_ids")
+    elif tool == IntentTool.CONVERSATIONAL_ANSWER:
+        pass
     elif tool == IntentTool.ASK_CLARIFICATION:
         normalized_args["question"] = (
             _arg_string(arguments, "question")

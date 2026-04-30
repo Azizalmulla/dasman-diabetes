@@ -17,7 +17,7 @@ class IntentTool(StrEnum):
     IMAGING_ASSISTANT = "imaging"
     PDF_INTELLIGENCE = "pdf"
     COMBINED_ATTACHMENT_INTELLIGENCE = "combined"
-    PLAIN_CHAT = "plain_chat"
+    CONVERSATIONAL_ANSWER = "conversational_answer"
     ASK_CLARIFICATION = "ask_clarification"
 
 

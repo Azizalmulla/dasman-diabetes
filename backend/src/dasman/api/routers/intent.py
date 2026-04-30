@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -35,6 +36,7 @@ from dasman.schemas.intent import (
 )
 
 router = APIRouter(prefix="/intent", tags=["intent"])
+logger = logging.getLogger("dasman.intent")
 
 
 def get_llm_registry(settings: Settings = Depends(get_settings)) -> LLMRegistry:
@@ -138,6 +140,15 @@ async def _response_for_router(
             router_model=None,
         )
 
+    if _should_route_conversational(payload.prompt, attachments):
+        return IntentClassifyResponse(
+            intent=IntentTool.CONVERSATIONAL_ANSWER,
+            confidence=IntentConfidence.HIGH,
+            rationale="Direct conversational workspace question.",
+            suggested_run=None,
+            router_model=None,
+        )
+
     try:
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
@@ -155,6 +166,13 @@ async def _response_for_router(
         return _clarification_response(
             question="I’m not sure which research workflow fits this request. Should I generate ideas, review literature, assess novelty, design a study, or write a report?",
             rationale="Router could not produce a valid workflow choice.",
+            router_model=None,
+        )
+    except Exception:
+        logger.exception("intent_router_provider_failed", extra={"workspace_id": str(workspace.id)})
+        return _clarification_response(
+            question="I could not route that request right now. Please try again or choose a tool from the sidebar.",
+            rationale="Router provider call failed.",
             router_model=None,
         )
 
@@ -220,6 +238,15 @@ async def _validated_response(
         return _clarification_response(
             question=question or "Which research workflow should I use for this request?",
             rationale=rationale,
+            router_model=router_model,
+        )
+
+    if tool == IntentTool.CONVERSATIONAL_ANSWER:
+        return IntentClassifyResponse(
+            intent=tool,
+            confidence=confidence,
+            rationale=rationale,
+            suggested_run=None,
             router_model=router_model,
         )
 
@@ -527,6 +554,72 @@ def _clarification_response(
         suggested_run=None,
         router_model=router_model,
     )
+
+
+def _should_route_conversational(prompt: str, attachments: list[IntentAttachmentItem]) -> bool:
+    text = prompt.strip().lower()
+    conversational_prefixes = (
+        "explain ",
+        "what does ",
+        "what is ",
+        "what are ",
+        "why is ",
+        "why does ",
+        "how should i ",
+        "what should i ",
+        "make this ",
+        "summarize this",
+        "summarise this",
+        "shorten ",
+        "clarify ",
+    )
+    conversational_phrases = (
+        "in simple terms",
+        "make it shorter",
+        "make this shorter",
+        "what should i do next",
+        "why is this hypothesis interesting",
+        "what am i looking at",
+        "what does this attached",
+        "what does this image",
+        "what is this image",
+        "summarize this figure",
+        "summarise this figure",
+        "key findings",
+        "what method",
+        "what are the limitations",
+    )
+    if text.startswith(conversational_prefixes) or any(phrase in text for phrase in conversational_phrases):
+        return True
+    if attachments and any(
+        word in text
+        for word in {
+            "what",
+            "explain",
+            "summarize",
+            "summarise",
+            "short",
+            "key",
+            "method",
+            "limitations",
+            "figure",
+            "chart",
+            "image",
+            "paper",
+        }
+    ):
+        deep_workflow_terms = {
+            "full analysis",
+            "formal analysis",
+            "structured analysis",
+            "research brief",
+            "study design",
+            "novelty",
+            "proposal",
+            "hypothesis generation",
+        }
+        return not any(term in text for term in deep_workflow_terms)
+    return False
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:

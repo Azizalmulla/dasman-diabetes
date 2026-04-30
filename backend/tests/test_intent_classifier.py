@@ -81,3 +81,19 @@ def test_normalize_router_payload_accepts_short_workflow_ids() -> None:
     normalized = normalize_router_payload(payload, original_prompt="original")
 
     assert normalized["tool"] == IntentTool.NOVELTY_RADAR
+
+
+def test_normalize_router_payload_accepts_conversational_answer() -> None:
+    payload = {
+        "tool_choice": {
+            "name": "conversational_answer",
+            "arguments": {"prompt": "What does CGM variability mean?"},
+        },
+        "confidence": "high",
+        "rationale": "normal question",
+    }
+
+    normalized = normalize_router_payload(payload, original_prompt="original")
+
+    assert normalized["tool"] == IntentTool.CONVERSATIONAL_ANSWER
+    assert normalized["arguments"]["prompt"] == "What does CGM variability mean?"

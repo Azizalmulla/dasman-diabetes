@@ -545,6 +545,7 @@ export type IntentTool =
   | "imaging"
   | "pdf"
   | "combined"
+  | "conversational_answer"
   | "ask_clarification";
 
 export type IntentConfidence = "low" | "medium" | "high";
