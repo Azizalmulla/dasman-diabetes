@@ -217,11 +217,19 @@ function discoveryBrief(output: JsonMap) {
       },
       {
         title: "Animal / Translational Evidence",
-        items: animalEvidence.map(sourceCard),
+        items: animalEvidence.length
+          ? animalEvidence.map(sourceCard)
+          : [
+              "No dedicated animal model or in vitro/cell evidence was returned for this run. Animal-to-human translation remains a validation gap, not established clinical proof.",
+            ],
       },
       {
         title: "Imaging Dataset Opportunities",
-        items: imagingSources.map(sourceCard),
+        items: imagingSources.length
+          ? imagingSources.map(sourceCard)
+          : [
+              "No dedicated imaging dataset source was returned for this run. Public retinal/OCT or biological imaging reuse should be checked before claiming dataset feasibility or local GCC validity.",
+            ],
       },
       {
         title: "Hypothesis Candidates",
@@ -455,7 +463,7 @@ function hasSectionContent(section: BriefSection) {
 }
 
 function compactItem(item: string | JsonMap): string {
-  if (typeof item === "string") return item;
+  if (typeof item === "string") return text(item);
   return Object.entries(item)
     .filter(([key, value]) => !hiddenKey(key) && Boolean(text(value) || list(value).length))
     .map(([key, value]) => `${labelize(key)}: ${list(value).length ? list(value).join(", ") : text(value)}`)
@@ -482,9 +490,16 @@ function list(value: unknown): string[] {
 
 function text(value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value.trim();
+  if (typeof value === "string") return redactSourceIds(value.trim());
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return "";
+}
+
+function redactSourceIds(value: string) {
+  return value.replace(
+    /\b(?:pubmed|semantic_scholar|open_targets|clinical_trials|monarch|mgi|imaging_dataset_registry|bioimage_archive|idr):[A-Za-z0-9_.:-]+/gi,
+    "validated source",
+  );
 }
 
 function hiddenKey(key: string) {
