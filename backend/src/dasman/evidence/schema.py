@@ -4,7 +4,22 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-SourceType = Literal["pubmed", "semantic_scholar", "clinical_trials", "open_targets"]
+SourceType = Literal[
+    "pubmed",
+    "semantic_scholar",
+    "clinical_trials",
+    "open_targets",
+    "monarch",
+    "mgi",
+]
+EvidenceTier = Literal[
+    "human_evidence",
+    "animal_model_evidence",
+    "in_vitro_cell_evidence",
+    "mechanism_evidence",
+    "speculative_testable_hypothesis",
+]
+SpeciesContext = Literal["human", "mouse", "rat", "cell", "mixed", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -23,6 +38,9 @@ class ExternalEvidenceItem:
     conditions: list[str] = field(default_factory=list)
     interventions: list[str] = field(default_factory=list)
     relevance_reason: str | None = None
+    evidence_tier: EvidenceTier = "mechanism_evidence"
+    species_context: SpeciesContext = "unknown"
+    translation_limitation: str | None = None
     retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def to_dict(self) -> dict:

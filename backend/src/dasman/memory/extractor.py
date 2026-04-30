@@ -235,7 +235,10 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
                 "evidence_role": _text(item.get("evidence_role")),
                 "source_ids": _string_list(item.get("source_ids"))[:8],
                 "confidence": _text(item.get("confidence")),
+                "evidence_tier": _text(item.get("evidence_tier")),
+                "species_context": _text(item.get("species_context")),
                 "what_it_does_not_prove": _text(item.get("what_it_does_not_prove")),
+                "translation_limitation": _text(item.get("translation_limitation")),
             }
             for item in (evidence_ledger if isinstance(evidence_ledger, list) else [])[:12]
             if isinstance(item, dict)
@@ -247,10 +250,18 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
                 "title": _text(source.get("title")),
                 "url": source.get("url"),
                 "year_or_date": source.get("year_or_date"),
+                "evidence_tier": _text(source.get("evidence_tier")),
+                "species_context": _text(source.get("species_context")),
+                "translation_limitation": _text(source.get("translation_limitation")),
             }
             for source in source_items[:20]
             if isinstance(source, dict)
         ],
+        "human_evidence": _sources_by_tier(source_items, "human_evidence"),
+        "animal_model_evidence": _sources_by_tier(source_items, "animal_model_evidence"),
+        "mechanism_evidence": _sources_by_tier(source_items, "mechanism_evidence"),
+        "in_vitro_cell_evidence": _sources_by_tier(source_items, "in_vitro_cell_evidence"),
+        "translation_limitations": _translation_limitations(source_items, evidence_ledger),
         "open_targets": open_targets,
         "limitations_or_weak_evidence": [
             {
@@ -279,6 +290,7 @@ def _mechanisms(output: dict[str, Any]) -> list[dict[str, Any]]:
                 "open_targets_source_ids": _string_list(item.get("open_targets_source_ids"))[:8],
                 "biomarker_implication": _text(item.get("biomarker_implication")),
                 "translation_limitation": _text(item.get("translation_limitation")),
+                "evidence_tier": "mechanism_evidence",
             }
         )
     leaps = output.get("mechanistic_leaps")
@@ -499,6 +511,34 @@ def _state_snapshot(state: WorkspaceResearchState) -> dict[str, Any]:
     }
 
 
+def _sources_by_tier(source_items: list[Any], tier: str) -> list[dict[str, str]]:
+    return [
+        {
+            "source_id": _text(source.get("source_id")),
+            "source_type": _text(source.get("source_type")),
+            "title": _text(source.get("title")),
+            "species_context": _text(source.get("species_context")),
+            "translation_limitation": _text(source.get("translation_limitation")),
+        }
+        for source in source_items[:20]
+        if isinstance(source, dict) and source.get("evidence_tier") == tier
+    ][:10]
+
+
+def _translation_limitations(source_items: list[Any], evidence_ledger: Any) -> list[str]:
+    limitations = [
+        _text(source.get("translation_limitation"))
+        for source in source_items
+        if isinstance(source, dict) and source.get("translation_limitation")
+    ]
+    limitations.extend(
+        _text(item.get("translation_limitation"))
+        for item in (evidence_ledger if isinstance(evidence_ledger, list) else [])
+        if isinstance(item, dict) and item.get("translation_limitation")
+    )
+    return _dedupe_strings(limitations, limit=12)
+
+
 def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
     previous_map = previous if isinstance(previous, dict) else {}
     return {
@@ -519,6 +559,35 @@ def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any
             list(current.get("sources") or []) + list(previous_map.get("sources") or []),
             key="source_id",
             limit=24,
+        ),
+        "human_evidence": _dedupe_dicts(
+            list(current.get("human_evidence") or [])
+            + list(previous_map.get("human_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "animal_model_evidence": _dedupe_dicts(
+            list(current.get("animal_model_evidence") or [])
+            + list(previous_map.get("animal_model_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "mechanism_evidence": _dedupe_dicts(
+            list(current.get("mechanism_evidence") or [])
+            + list(previous_map.get("mechanism_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "in_vitro_cell_evidence": _dedupe_dicts(
+            list(current.get("in_vitro_cell_evidence") or [])
+            + list(previous_map.get("in_vitro_cell_evidence") or []),
+            key="source_id",
+            limit=12,
+        ),
+        "translation_limitations": _dedupe_strings(
+            list(current.get("translation_limitations") or [])
+            + list(previous_map.get("translation_limitations") or []),
+            limit=16,
         ),
         "open_targets": _dedupe_dicts(
             list(current.get("open_targets") or [])

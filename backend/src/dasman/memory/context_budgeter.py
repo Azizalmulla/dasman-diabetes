@@ -167,6 +167,44 @@ class ContextBudgeter:
                 )
                 for item in _as_list(state.get("mechanisms"))[:5]
             ],
+            "tiered_evidence": {
+                "human_evidence": [
+                    _compact_mapping(item, ["source_id", "title", "species_context"], 220)
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("human_evidence")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:3]
+                ],
+                "animal_model_evidence": [
+                    _compact_mapping(
+                        item,
+                        ["source_id", "title", "species_context", "translation_limitation"],
+                        260,
+                    )
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("animal_model_evidence")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:3]
+                ],
+                "mechanism_evidence": [
+                    _compact_mapping(item, ["source_id", "title", "species_context"], 220)
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("mechanism_evidence")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:3]
+                ],
+                "translation_limitations": [
+                    _truncate(item, 220)
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("translation_limitations")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:4]
+                ],
+            },
             "creative_provenance": [
                 _compact_mapping(
                     item,
@@ -223,6 +261,8 @@ class ContextBudgeter:
                     "source_type": source.get("source_type"),
                     "title": _truncate(source.get("title"), 180),
                     "year_or_date": source.get("year_or_date"),
+                    "evidence_tier": source.get("evidence_tier"),
+                    "species_context": source.get("species_context"),
                 }
             )
             if len(refs) >= limit:

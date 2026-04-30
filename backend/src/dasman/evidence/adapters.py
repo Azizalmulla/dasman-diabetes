@@ -273,28 +273,47 @@ class SemanticScholarAdapter(BaseHTTPAdapter):
             timeout_seconds=timeout_seconds,
         )
         now = datetime.now(UTC)
-        items = [
-            ExternalEvidenceItem(
+        items = []
+        for paper in data.get("data", []):
+            if not isinstance(paper, dict):
+                continue
+            title = _clean_text(paper.get("title")) or "Untitled Semantic Scholar result"
+            summary = _clean_text(paper.get("abstract"))
+            species_context = _species_context_for_source(
                 source_type="semantic_scholar",
-                source_name="Semantic Scholar",
-                title=_clean_text(paper.get("title")) or "Untitled Semantic Scholar result",
-                abstract_or_summary=_clean_text(paper.get("abstract")),
-                authors=[
-                    author.get("name")
-                    for author in paper.get("authors", [])
-                    if isinstance(author, dict) and author.get("name")
-                ],
-                year_or_date=str(paper.get("year")) if paper.get("year") else None,
-                url=paper.get("url"),
-                external_id=paper.get("paperId"),
-                doi=(paper.get("externalIds") or {}).get("DOI"),
-                journal_or_venue=paper.get("venue"),
-                relevance_reason="Semantic Scholar result returned for the Discovery Lab query.",
-                retrieved_at=now,
+                title=title,
+                summary=summary,
             )
-            for paper in data.get("data", [])
-            if isinstance(paper, dict)
-        ][:max_results]
+            evidence_tier = _evidence_tier_for_source(
+                source_type="semantic_scholar",
+                title=title,
+                summary=summary,
+                species_context=species_context,
+            )
+            items.append(
+                ExternalEvidenceItem(
+                    source_type="semantic_scholar",
+                    source_name="Semantic Scholar",
+                    title=title,
+                    abstract_or_summary=summary,
+                    authors=[
+                        author.get("name")
+                        for author in paper.get("authors", [])
+                        if isinstance(author, dict) and author.get("name")
+                    ],
+                    year_or_date=str(paper.get("year")) if paper.get("year") else None,
+                    url=paper.get("url"),
+                    external_id=paper.get("paperId"),
+                    doi=(paper.get("externalIds") or {}).get("DOI"),
+                    journal_or_venue=paper.get("venue"),
+                    relevance_reason="Semantic Scholar result returned for the Discovery Lab query.",
+                    evidence_tier=evidence_tier,
+                    species_context=species_context,
+                    translation_limitation=_translation_limitation(evidence_tier, species_context),
+                    retrieved_at=now,
+                )
+            )
+        items = items[:max_results]
         self.cache.set(cache_key, items)
         return items
 
@@ -422,6 +441,173 @@ class OpenTargetsAdapter(BaseHTTPAdapter):
         return [row for row in rows if isinstance(row, dict)]
 
 
+class MonarchAdapter(BaseHTTPAdapter):
+    tool_name = "monarch_associations"
+    source_type: SourceType = "monarch"
+    search_url = "https://api-v3.monarchinitiative.org/v3/api/search"
+    association_url = "https://api-v3.monarchinitiative.org/v3/api/association"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        cache_key = self._cache_key(query, max_results)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        entities = await self._search_entities(
+            query=query,
+            timeout_seconds=timeout_seconds,
+        )
+        now = datetime.now(UTC)
+        items: list[ExternalEvidenceItem] = []
+        seen: set[str] = set()
+        for entity in entities:
+            rows = await self._association_rows(entity=entity, timeout_seconds=timeout_seconds)
+            for row in rows:
+                item = _normalize_monarch_association(row, now=now, query=query)
+                if item is None or item.source_key in seen:
+                    continue
+                seen.add(item.source_key)
+                items.append(item)
+                if len(items) >= max_results:
+                    self.cache.set(cache_key, items)
+                    return items
+
+        self.cache.set(cache_key, items)
+        return items
+
+    async def _search_entities(
+        self,
+        *,
+        query: str,
+        timeout_seconds: float,
+    ) -> list[dict[str, Any]]:
+        data = await self._get_json(
+            self.search_url,
+            params={"q": query, "limit": 6},
+            timeout_seconds=timeout_seconds,
+        )
+        preferred_categories = {
+            "biolink:Disease",
+            "biolink:PhenotypicFeature",
+            "biolink:Gene",
+        }
+        entities = [
+            item
+            for item in data.get("items", [])
+            if isinstance(item, dict) and item.get("category") in preferred_categories
+        ]
+        return entities[:3]
+
+    async def _association_rows(
+        self,
+        *,
+        entity: dict[str, Any],
+        timeout_seconds: float,
+    ) -> list[dict[str, Any]]:
+        entity_id = entity.get("id")
+        category = entity.get("category")
+        if not isinstance(entity_id, str):
+            return []
+        requests: list[dict[str, Any]] = []
+        if category == "biolink:Disease":
+            requests.extend(
+                [
+                    {
+                        "subject": entity_id,
+                        "category": "biolink:DiseaseToPhenotypicFeatureAssociation",
+                    },
+                    {
+                        "object": entity_id,
+                        "category": "biolink:CausalGeneToDiseaseAssociation",
+                    },
+                    {
+                        "object": entity_id,
+                        "category": "biolink:CorrelatedGeneToDiseaseAssociation",
+                    },
+                ]
+            )
+        elif category == "biolink:PhenotypicFeature":
+            requests.extend(
+                [
+                    {
+                        "object": entity_id,
+                        "category": "biolink:GeneToPhenotypicFeatureAssociation",
+                    },
+                    {
+                        "object": entity_id,
+                        "category": "biolink:GenotypeToPhenotypicFeatureAssociation",
+                    },
+                ]
+            )
+        elif category == "biolink:Gene":
+            requests.extend(
+                [
+                    {
+                        "subject": entity_id,
+                        "category": "biolink:GeneToPhenotypicFeatureAssociation",
+                    },
+                    {
+                        "subject": entity_id,
+                        "category": "biolink:GeneToPathwayAssociation",
+                    },
+                ]
+            )
+        rows: list[dict[str, Any]] = []
+        for params in requests[:3]:
+            data = await self._get_json(
+                self.association_url,
+                params={**params, "limit": 4},
+                timeout_seconds=timeout_seconds,
+            )
+            rows.extend(row for row in data.get("items", []) if isinstance(row, dict))
+            if len(rows) >= 8:
+                break
+        return rows
+
+
+class MGIAdapter(BaseHTTPAdapter):
+    tool_name = "mgi_mousemine_search"
+    source_type: SourceType = "mgi"
+    search_url = "https://www.mousemine.org/mousemine/service/search"
+
+    async def search(
+        self,
+        *,
+        query: str,
+        max_results: int,
+        timeout_seconds: float,
+    ) -> list[ExternalEvidenceItem]:
+        cache_key = self._cache_key(query, max_results)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        data = await self._get_json(
+            self.search_url,
+            params={"q": _mgi_query(query), "format": "json"},
+            timeout_seconds=timeout_seconds,
+        )
+        now = datetime.now(UTC)
+        items: list[ExternalEvidenceItem] = []
+        seen: set[str] = set()
+        for result in data.get("results", []):
+            item = _normalize_mgi_search_result(result, now=now, query=query)
+            if item is None or item.source_key in seen:
+                continue
+            seen.add(item.source_key)
+            items.append(item)
+            if len(items) >= max_results:
+                break
+        self.cache.set(cache_key, items)
+        return items
+
+
 class ClinicalTrialsAdapter(BaseHTTPAdapter):
     tool_name = "clinical_trials_search"
     source_type: SourceType = "clinical_trials"
@@ -503,6 +689,8 @@ def build_default_evidence_toolset(
     semantic_scholar_max_results: int,
     clinical_trials_max_results: int,
     open_targets_max_results: int,
+    monarch_max_results: int,
+    mgi_max_results: int,
     timeout_seconds: float,
     ncbi_email: str | None = None,
     ncbi_tool: str | None = None,
@@ -518,6 +706,8 @@ def build_default_evidence_toolset(
             ),
             SemanticScholarAdapter(api_key=semantic_scholar_api_key),
             OpenTargetsAdapter(),
+            MonarchAdapter(),
+            MGIAdapter(),
             ClinicalTrialsAdapter(),
         ],
         timeout_seconds=timeout_seconds,
@@ -526,6 +716,8 @@ def build_default_evidence_toolset(
             "semantic_scholar": semantic_scholar_max_results,
             "clinical_trials": clinical_trials_max_results,
             "open_targets": open_targets_max_results,
+            "monarch": monarch_max_results,
+            "mgi": mgi_max_results,
         },
     )
 
@@ -568,6 +760,17 @@ def _parse_pubmed_xml(xml_text: str, *, query: str) -> list[ExternalEvidenceItem
         year_or_date = _pubmed_year_or_date(article)
         if not pmid and not title:
             continue
+        species_context = _species_context_for_source(
+            source_type="pubmed",
+            title=title,
+            summary=abstract,
+        )
+        evidence_tier = _evidence_tier_for_source(
+            source_type="pubmed",
+            title=title,
+            summary=abstract,
+            species_context=species_context,
+        )
         items.append(
             ExternalEvidenceItem(
                 source_type="pubmed",
@@ -581,6 +784,9 @@ def _parse_pubmed_xml(xml_text: str, *, query: str) -> list[ExternalEvidenceItem
                 doi=doi,
                 journal_or_venue=_clean_text(_first_text(article, ".//Journal/Title")),
                 relevance_reason=f"PubMed result returned for query: {query}",
+                evidence_tier=evidence_tier,
+                species_context=species_context,
+                translation_limitation=_translation_limitation(evidence_tier, species_context),
                 retrieved_at=now,
             )
         )
@@ -620,6 +826,9 @@ def _normalize_clinical_trial(study: dict[str, Any], *, now: datetime) -> Extern
         ],
         interventions=interventions,
         relevance_reason="ClinicalTrials.gov result returned for the Discovery Lab query.",
+        evidence_tier="human_evidence",
+        species_context="human",
+        translation_limitation=None,
         retrieved_at=now,
     )
 
@@ -662,6 +871,127 @@ def _normalize_open_targets_association(
             "Open Targets target-disease association returned for mechanism and "
             f"biological-plausibility context. Query: {query}"
         ),
+        evidence_tier="mechanism_evidence",
+        species_context="mixed",
+        translation_limitation=(
+            "Target-disease association evidence supports mechanism plausibility; it is not direct "
+            "clinical proof for the proposed research direction."
+        ),
+        retrieved_at=now,
+    )
+
+
+def _normalize_monarch_association(
+    row: dict[str, Any],
+    *,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem | None:
+    subject_label = _clean_text(row.get("subject_label")) or _clean_text(row.get("subject"))
+    object_label = _clean_text(row.get("object_label")) or _clean_text(row.get("object"))
+    predicate = _clean_text(row.get("predicate")) or "associated_with"
+    if not subject_label or not object_label:
+        return None
+    subject_id = _clean_text(row.get("subject"))
+    object_id = _clean_text(row.get("object"))
+    category = _clean_text(row.get("category"))
+    knowledge_source = _clean_text(row.get("primary_knowledge_source"))
+    species_context = _species_context_from_labels(
+        [
+            row.get("subject_taxon_label"),
+            row.get("object_taxon_label"),
+            row.get("species_context_qualifier_label"),
+        ]
+    )
+    evidence_tier = _evidence_tier_for_source(
+        source_type="monarch",
+        title=f"{subject_label} {object_label}",
+        summary=f"{category or ''} {predicate}",
+        species_context=species_context,
+    )
+    summary_parts = [
+        f"Monarch association: {subject_label} {predicate.replace('biolink:', '')} {object_label}.",
+    ]
+    if category:
+        summary_parts.append(f"Association category: {category}.")
+    if knowledge_source:
+        summary_parts.append(f"Primary knowledge source: {knowledge_source}.")
+    return ExternalEvidenceItem(
+        source_type="monarch",
+        source_name="Monarch Initiative",
+        title=f"{subject_label} - {object_label}",
+        abstract_or_summary=" ".join(summary_parts),
+        url=_monarch_url(subject_id or object_id),
+        external_id=_clean_text(row.get("id")) or f"{subject_id}:{object_id}",
+        journal_or_venue="Monarch Initiative",
+        relevance_reason=(
+            "Monarch cross-species gene/phenotype/disease association returned for "
+            f"translational reasoning. Query: {query}"
+        ),
+        evidence_tier=evidence_tier,
+        species_context=species_context,
+        translation_limitation=_translation_limitation(evidence_tier, species_context),
+        retrieved_at=now,
+    )
+
+
+def _normalize_mgi_search_result(
+    result: dict[str, Any],
+    *,
+    now: datetime,
+    query: str,
+) -> ExternalEvidenceItem | None:
+    result_type = _clean_text(result.get("type"))
+    if result_type not in {"Genotype", "Allele", "Gene", "ProteinCodingGene", "MPTerm", "Publication"}:
+        return None
+    fields = result.get("fields")
+    if not isinstance(fields, dict):
+        return None
+    title = (
+        _clean_text(fields.get("title"))
+        or _clean_text(fields.get("symbol"))
+        or _clean_text(fields.get("name"))
+        or _clean_text(fields.get("primaryIdentifier"))
+    )
+    if not title:
+        return None
+    external_id = (
+        _clean_text(fields.get("mgiJnum"))
+        or _clean_text(fields.get("primaryIdentifier"))
+        or _clean_text(str(result.get("id")) if result.get("id") is not None else None)
+    )
+    summary_parts = [f"MouseMine returned {result_type} evidence relevant to {query}."]
+    for key, label in [
+        ("symbol", "Symbol"),
+        ("organism.commonName", "Organism"),
+        ("sequenceOntologyTerm.name", "Feature type"),
+        ("pubMedId", "PubMed ID"),
+        ("journal", "Journal"),
+        ("year", "Year"),
+        ("firstAuthor", "First author"),
+    ]:
+        value = fields.get(key)
+        if value:
+            summary_parts.append(f"{label}: {value}.")
+    evidence_tier = "animal_model_evidence" if result_type != "Publication" else "mechanism_evidence"
+    if result_type == "Publication" and _contains_cell_context(title):
+        evidence_tier = "in_vitro_cell_evidence"
+    return ExternalEvidenceItem(
+        source_type="mgi",
+        source_name="MGI / MouseMine",
+        title=title,
+        abstract_or_summary=" ".join(summary_parts),
+        url=_mgi_url(result_type=result_type, external_id=external_id),
+        external_id=external_id,
+        journal_or_venue=_clean_text(fields.get("journal")) or "MGI / MouseMine",
+        year_or_date=str(fields.get("year")) if fields.get("year") else None,
+        relevance_reason=(
+            "MGI MouseMine result returned for mouse model, phenotype, allele, or "
+            f"rodent mechanism evidence. Query: {query}"
+        ),
+        evidence_tier=evidence_tier,
+        species_context="mouse",
+        translation_limitation=_translation_limitation(evidence_tier, "mouse"),
         retrieved_at=now,
     )
 
@@ -700,6 +1030,141 @@ def _open_targets_candidate_queries(query: str) -> list[str]:
     if not candidates:
         candidates.append(query[:120])
     return candidates[:4]
+
+
+def _mgi_query(query: str) -> str:
+    lowered = query.lower()
+    if any(term in lowered for term in ("mouse", "mice", "murine", "rodent", "rat", "model")):
+        return query
+    return f"{query} mouse model diabetes phenotype"
+
+
+def _monarch_url(identifier: str | None) -> str | None:
+    if not identifier:
+        return None
+    return f"https://monarchinitiative.org/{identifier}"
+
+
+def _mgi_url(*, result_type: str | None, external_id: str | None) -> str | None:
+    if not external_id:
+        return "https://www.mousemine.org/mousemine"
+    if str(external_id).startswith("J:"):
+        return f"https://www.informatics.jax.org/reference/{external_id}"
+    if str(external_id).startswith("MGI:"):
+        return f"https://www.informatics.jax.org/accession/{external_id}"
+    if result_type == "Publication":
+        return "https://www.informatics.jax.org/reference"
+    return "https://www.informatics.jax.org/"
+
+
+def _species_context_from_labels(values: list[Any]) -> str:
+    labels = " ".join(str(value or "").lower() for value in values)
+    has_human = "homo sapiens" in labels or "human" in labels
+    has_mouse = "mus musculus" in labels or "mouse" in labels or "mice" in labels
+    has_rat = "rattus norvegicus" in labels or "rat" in labels
+    if sum([has_human, has_mouse, has_rat]) > 1:
+        return "mixed"
+    if has_human:
+        return "human"
+    if has_mouse:
+        return "mouse"
+    if has_rat:
+        return "rat"
+    if _contains_cell_context(labels):
+        return "cell"
+    return "unknown"
+
+
+def _evidence_tier_for_source(
+    *,
+    source_type: SourceType,
+    title: str | None,
+    summary: str | None,
+    species_context: str | None = None,
+) -> str:
+    text = f"{title or ''} {summary or ''}".lower()
+    if source_type == "clinical_trials":
+        return "human_evidence"
+    if source_type == "open_targets":
+        return "mechanism_evidence"
+    if source_type == "mgi":
+        return "animal_model_evidence"
+    if species_context in {"mouse", "rat"}:
+        return "animal_model_evidence"
+    if species_context == "human":
+        return "human_evidence"
+    if _contains_cell_context(text):
+        return "in_vitro_cell_evidence"
+    if any(term in text for term in ("mouse", "mice", "murine", "rodent", "rat", "db/db", "nod")):
+        return "animal_model_evidence"
+    if any(term in text for term in ("pathway", "gene", "target", "phenotype", "association")):
+        return "mechanism_evidence"
+    return "mechanism_evidence"
+
+
+def _species_context_for_source(
+    *,
+    source_type: SourceType,
+    title: str | None,
+    summary: str | None,
+) -> str:
+    text = f"{title or ''} {summary or ''}".lower()
+    if source_type == "clinical_trials":
+        return "human"
+    if source_type == "mgi":
+        return "mouse"
+    if source_type == "open_targets":
+        return "mixed"
+    has_human = any(term in text for term in ("human", "patient", "clinical trial"))
+    has_mouse = any(term in text for term in ("mouse", "mice", "murine", "db/db", "nod"))
+    has_rat = " rat" in f" {text}" or "rats" in text
+    if sum([has_human, has_mouse, has_rat]) > 1:
+        return "mixed"
+    if has_human:
+        return "human"
+    if has_mouse:
+        return "mouse"
+    if has_rat:
+        return "rat"
+    if _contains_cell_context(text):
+        return "cell"
+    return "unknown"
+
+
+def _contains_cell_context(text: str | None) -> bool:
+    lowered = str(text or "").lower()
+    return any(
+        term in lowered
+        for term in (
+            "in vitro",
+            "cell culture",
+            "cell line",
+            "cultured cell",
+            "organoid",
+            "islet cell",
+            "beta-cell",
+            "β-cell",
+        )
+    )
+
+
+def _translation_limitation(evidence_tier: str, species_context: str) -> str | None:
+    if evidence_tier == "animal_model_evidence" or species_context in {"mouse", "rat"}:
+        return (
+            "Animal model evidence can support biological plausibility and mechanism selection, "
+            "but it is not direct human clinical proof."
+        )
+    if evidence_tier == "in_vitro_cell_evidence" or species_context == "cell":
+        return (
+            "Cell or in vitro evidence can support mechanism plausibility, but it requires animal "
+            "and human validation before clinical interpretation."
+        )
+    if evidence_tier == "mechanism_evidence":
+        return (
+            "Mechanism evidence supports plausibility and target selection; it does not by itself "
+            "establish clinical benefit or causality in humans."
+        )
+    return None
 
 
 def _pubmed_authors(article: ET.Element) -> list[str]:

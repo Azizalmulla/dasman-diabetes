@@ -122,6 +122,18 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
                 "title": "ACE target evidence",
                 "external_id": "ACE",
                 "url": "https://example.test/ace",
+                "evidence_tier": "mechanism_evidence",
+                "species_context": "mixed",
+                "translation_limitation": "Mechanism evidence requires human validation.",
+            },
+            {
+                "source_id": "mgi:J:1",
+                "source_type": "mgi",
+                "title": "Mouse model evidence",
+                "external_id": "J:1",
+                "evidence_tier": "animal_model_evidence",
+                "species_context": "mouse",
+                "translation_limitation": "Animal evidence is not direct human proof.",
             }
         ],
         "research_program": {
@@ -138,6 +150,9 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
     assert hypotheses[0]["hypothesis"] == "Nocturnal CGM variability predicts early albuminuria."
     assert hypotheses[0]["possible_mechanism"] == "Oxidative stress and endothelial dysfunction."
     assert evidence["open_targets"][0]["external_id"] == "ACE"
+    assert evidence["animal_model_evidence"][0]["source_id"] == "mgi:J:1"
+    assert evidence["mechanism_evidence"][0]["source_id"] == "opentargets:ACE"
+    assert any("not direct human proof" in item for item in evidence["translation_limitations"])
     assert strongest["recommended_first_study"] == "Retrospective CGM-UACR cohort study"
 
 

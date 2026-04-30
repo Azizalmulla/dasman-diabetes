@@ -88,7 +88,13 @@ export type AgentRun = {
 
 export type EvidenceSource = {
   source_id: string;
-  source_type: "pubmed" | "semantic_scholar" | "clinical_trials" | "open_targets";
+  source_type:
+    | "pubmed"
+    | "semantic_scholar"
+    | "clinical_trials"
+    | "open_targets"
+    | "monarch"
+    | "mgi";
   source_name: string;
   title: string;
   abstract_or_summary: string | null;
@@ -102,6 +108,14 @@ export type EvidenceSource = {
   conditions: string[];
   interventions: string[];
   relevance_reason: string | null;
+  evidence_tier:
+    | "human_evidence"
+    | "animal_model_evidence"
+    | "in_vitro_cell_evidence"
+    | "mechanism_evidence"
+    | "speculative_testable_hypothesis";
+  species_context: "human" | "mouse" | "rat" | "cell" | "mixed" | "unknown";
+  translation_limitation: string | null;
   retrieved_at: string;
 };
 

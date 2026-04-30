@@ -4,6 +4,8 @@ import pytest
 from dasman.evidence.adapters import (
     ClinicalTrialsAdapter,
     ExternalEvidenceToolset,
+    MGIAdapter,
+    MonarchAdapter,
     OpenTargetsAdapter,
     PubMedAdapter,
     SemanticScholarAdapter,
@@ -65,6 +67,8 @@ async def test_pubmed_adapter_normalizes_efetch_xml() -> None:
     assert items[0].doi == "10.1000/example"
     assert items[0].authors == ["Smith J"]
     assert items[0].url == "https://pubmed.ncbi.nlm.nih.gov/12345/"
+    assert items[0].evidence_tier == "mechanism_evidence"
+    assert items[0].species_context == "unknown"
     assert "email=research%40example.org" in str(seen_requests[0].url)
     assert "tool=dasman-test" in str(seen_requests[0].url)
     assert "api_key=ncbi-key" in str(seen_requests[0].url)
@@ -141,6 +145,8 @@ async def test_clinical_trials_adapter_normalizes_response() -> None:
     assert items[0].trial_status == "RECRUITING"
     assert items[0].conditions == ["Type 2 Diabetes"]
     assert items[0].interventions == ["Metformin"]
+    assert items[0].evidence_tier == "human_evidence"
+    assert items[0].species_context == "human"
 
 
 @pytest.mark.asyncio
@@ -208,6 +214,94 @@ async def test_open_targets_adapter_normalizes_target_associations() -> None:
     assert "PPARG" in items[0].title
     assert "0.910" in (items[0].abstract_or_summary or "")
     assert "genetic_association=0.80" in (items[0].abstract_or_summary or "")
+    assert items[0].evidence_tier == "mechanism_evidence"
+    assert items[0].species_context == "mixed"
+
+
+@pytest.mark.asyncio
+async def test_monarch_adapter_normalizes_cross_species_associations() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        if "/search" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "MONDO:0005148",
+                            "category": "biolink:Disease",
+                            "name": "type 2 diabetes mellitus",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "uuid:1",
+                        "category": "biolink:GenotypeToPhenotypicFeatureAssociation",
+                        "subject": "MGI:123",
+                        "subject_label": "db/db mouse genotype",
+                        "subject_taxon_label": "Mus musculus",
+                        "predicate": "biolink:has_phenotype",
+                        "object": "MONDO:0005148",
+                        "object_label": "type 2 diabetes mellitus",
+                        "primary_knowledge_source": "infores:mgi",
+                    }
+                ]
+            },
+        )
+
+    adapter = MonarchAdapter(transport_factory=lambda: httpx.MockTransport(handler))
+    items = await adapter.search(query="type 2 diabetes mouse", max_results=1, timeout_seconds=2)
+
+    assert len(seen_requests) >= 2
+    assert items[0].source_type == "monarch"
+    assert items[0].source_name == "Monarch Initiative"
+    assert items[0].evidence_tier == "animal_model_evidence"
+    assert items[0].species_context == "mouse"
+    assert "not direct human clinical proof" in (items[0].translation_limitation or "")
+
+
+@pytest.mark.asyncio
+async def test_mgi_adapter_normalizes_mousemine_results() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": 123,
+                        "type": "Publication",
+                        "fields": {
+                            "title": "Diabetic neuropathy in db/db mice",
+                            "pubMedId": "6991317",
+                            "mgiJnum": "J:6323",
+                            "journal": "Diabetes",
+                            "year": 1980,
+                            "firstAuthor": "Robertson DM",
+                        },
+                    }
+                ]
+            },
+        )
+
+    adapter = MGIAdapter(transport_factory=lambda: httpx.MockTransport(handler))
+    items = await adapter.search(query="diabetic neuropathy", max_results=1, timeout_seconds=2)
+
+    assert "mouse+model" in str(seen_requests[0].url)
+    assert items[0].source_type == "mgi"
+    assert items[0].source_name == "MGI / MouseMine"
+    assert items[0].external_id == "J:6323"
+    assert items[0].species_context == "mouse"
+    assert items[0].evidence_tier in {"animal_model_evidence", "mechanism_evidence"}
 
 
 @pytest.mark.asyncio

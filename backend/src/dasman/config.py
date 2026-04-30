@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     semantic_scholar_max_results: int = 5
     clinical_trials_max_results: int = 5
     open_targets_max_results: int = 6
+    monarch_max_results: int = 4
+    mgi_max_results: int = 4
     external_evidence_total_source_cap: int = 12
     external_tool_timeout_seconds: float = 10.0
     max_agent_prompt_chars: int = 12_000
@@ -151,6 +153,10 @@ class Settings(BaseSettings):
             raise RuntimeError("EXTERNAL_EVIDENCE_TOTAL_SOURCE_CAP must not be negative")
         if self.open_targets_max_results < 0:
             raise RuntimeError("OPEN_TARGETS_MAX_RESULTS must not be negative")
+        if self.monarch_max_results < 0:
+            raise RuntimeError("MONARCH_MAX_RESULTS must not be negative")
+        if self.mgi_max_results < 0:
+            raise RuntimeError("MGI_MAX_RESULTS must not be negative")
         if self.max_agent_prompt_chars <= 0:
             raise RuntimeError("MAX_AGENT_PROMPT_CHARS must be greater than zero")
         if self.max_llm_payload_chars <= 0:

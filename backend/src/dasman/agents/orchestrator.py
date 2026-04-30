@@ -61,6 +61,14 @@ SPECULATIVE_LEVELS = {"low", "medium", "high"}
 HYPOTHESIS_TYPES = {"evidence_supported", "evidence_inspired", "speculative_testable"}
 EVIDENCE_RELATIONSHIP_VALUES = HYPOTHESIS_TYPES
 EVIDENCE_LEDGER_ROLES = {"supports", "contradicts", "contextualizes", "mechanism_signal"}
+EVIDENCE_TIERS = {
+    "human_evidence",
+    "animal_model_evidence",
+    "in_vitro_cell_evidence",
+    "mechanism_evidence",
+    "speculative_testable_hypothesis",
+}
+SPECIES_CONTEXTS = {"human", "mouse", "rat", "cell", "mixed", "unknown"}
 CREATIVE_LEAP_TYPES = {
     "mechanism_bridge",
     "population_context",
@@ -1772,6 +1780,7 @@ def _normalize_evidence_ledger(
         source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
         if not finding or not source_ids:
             continue
+        evidence_context = _evidence_context_for_source_ids(source_ids, evidence_items=evidence_items)
         normalized.append(
             {
                 "finding": finding,
@@ -1786,8 +1795,23 @@ def _normalize_evidence_ledger(
                     allowed=CLAIM_CONFIDENCE_VALUES,
                     fallback="low",
                 ),
+                "evidence_tier": _allowed_value(
+                    item.get("evidence_tier") or evidence_context["evidence_tier"],
+                    allowed=EVIDENCE_TIERS,
+                    fallback=evidence_context["evidence_tier"],
+                ),
+                "species_context": _allowed_value(
+                    item.get("species_context") or evidence_context["species_context"],
+                    allowed=SPECIES_CONTEXTS,
+                    fallback=evidence_context["species_context"],
+                ),
                 "what_it_does_not_prove": str(
                     item.get("what_it_does_not_prove") or ""
+                ).strip(),
+                "translation_limitation": str(
+                    item.get("translation_limitation")
+                    or evidence_context["translation_limitation"]
+                    or ""
                 ).strip(),
             }
         )
@@ -2084,6 +2108,51 @@ def _normalize_research_program(
         "next_3_steps": _string_list(program.get("next_3_steps"))[:3]
         or _default_next_steps(creativity_level),
     }
+
+
+def _evidence_context_for_source_ids(
+    source_ids: list[str],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, str]:
+    by_id = {item.source_key: item for item in evidence_items}
+    tiers = [by_id[source_id].evidence_tier for source_id in source_ids if source_id in by_id]
+    species = [by_id[source_id].species_context for source_id in source_ids if source_id in by_id]
+    limitations = [
+        by_id[source_id].translation_limitation
+        for source_id in source_ids
+        if source_id in by_id and by_id[source_id].translation_limitation
+    ]
+    return {
+        "evidence_tier": _dominant_evidence_tier(tiers),
+        "species_context": _dominant_species_context(species),
+        "translation_limitation": " ".join(dict.fromkeys(limitations))[:800],
+    }
+
+
+def _dominant_evidence_tier(tiers: list[str]) -> str:
+    if not tiers:
+        return "mechanism_evidence"
+    order = [
+        "human_evidence",
+        "animal_model_evidence",
+        "in_vitro_cell_evidence",
+        "mechanism_evidence",
+        "speculative_testable_hypothesis",
+    ]
+    for tier in order:
+        if tier in tiers:
+            return tier
+    return "mechanism_evidence"
+
+
+def _dominant_species_context(species: list[str]) -> str:
+    unique = {item for item in species if item}
+    if not unique:
+        return "unknown"
+    if len(unique) > 1:
+        return "mixed"
+    return next(iter(unique))
 
 
 def _default_next_steps(creativity_level: str) -> list[str]:
@@ -3193,6 +3262,9 @@ def _evidence_items_from_output(output: dict[str, Any]) -> list[ExternalEvidence
                 conditions=item.get("conditions") or [],
                 interventions=item.get("interventions") or [],
                 relevance_reason=item.get("relevance_reason"),
+                evidence_tier=item.get("evidence_tier") or "mechanism_evidence",
+                species_context=item.get("species_context") or "unknown",
+                translation_limitation=item.get("translation_limitation"),
             )
         )
     return items
@@ -4184,10 +4256,14 @@ def _render_evidence_ledger(items: Any) -> list[str]:
             f"{item.get('finding', '')} "
             f"(role: {item.get('evidence_role', '')}; "
             f"confidence: {item.get('confidence', '')}; "
+            f"tier: {item.get('evidence_tier', '')}; "
+            f"species: {item.get('species_context', '')}; "
             f"source_ids: {', '.join(map(str, item.get('source_ids', [])))})"
         )
         if item.get("what_it_does_not_prove"):
             lines.append(f"  Does not prove: {item.get('what_it_does_not_prove')}")
+        if item.get("translation_limitation"):
+            lines.append(f"  Translation limitation: {item.get('translation_limitation')}")
     return lines or ["- No evidence ledger was produced."]
 
 
@@ -4429,10 +4505,16 @@ def _render_sources(sources: Any) -> list[str]:
         source_type = source.get("source_type") or "external"
         external_id = source.get("external_id") or "no external id"
         year_or_date = source.get("year_or_date") or "date unavailable"
+        evidence_tier = source.get("evidence_tier")
+        species_context = source.get("species_context")
         url = source.get("url")
         doi = source.get("doi")
         journal = source.get("journal_or_venue")
         details = [f"{source_type}", f"ID: {external_id}", str(year_or_date)]
+        if evidence_tier:
+            details.append(f"tier: {evidence_tier}")
+        if species_context:
+            details.append(f"species: {species_context}")
         source_id = source.get("source_id")
         if source_id:
             details.insert(0, f"source_id: {source_id}")
