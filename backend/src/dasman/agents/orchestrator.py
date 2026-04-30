@@ -60,6 +60,28 @@ REASONING_TYPES = {"hypothesis", "mechanism", "cross_domain_link", "study_design
 SPECULATIVE_LEVELS = {"low", "medium", "high"}
 HYPOTHESIS_TYPES = {"evidence_supported", "evidence_inspired", "speculative_testable"}
 EVIDENCE_RELATIONSHIP_VALUES = HYPOTHESIS_TYPES
+EVIDENCE_LEDGER_ROLES = {"supports", "contradicts", "contextualizes", "mechanism_signal"}
+CREATIVE_LEAP_TYPES = {
+    "mechanism_bridge",
+    "population_context",
+    "data_modality",
+    "temporal_pattern",
+    "translational_bridge",
+    "other",
+}
+VALIDATION_STAGES = {
+    "mechanism_plausibility",
+    "retrospective_signal",
+    "prospective_validation",
+    "translation",
+}
+TRANSLATION_STAGES = {
+    "cell_or_animal",
+    "retrospective_human",
+    "prospective_human",
+    "implementation",
+    "unknown",
+}
 NOVELTY_LEVELS = {"low", "moderate", "high", "very_high"}
 NOVELTY_LEVEL_ORDER = {"low": 1, "moderate": 2, "high": 3, "very_high": 4}
 SIMILARITY_TYPES = {"population", "exposure", "outcome", "method", "geography", "mechanism"}
@@ -1514,6 +1536,22 @@ def _normalize_discovery_output(
         output.get("evidence_backed_claims"),
         evidence_items=evidence_items,
     )
+    output["evidence_ledger"] = _normalize_evidence_ledger(
+        output.get("evidence_ledger"),
+        evidence_items=evidence_items,
+    )
+    output["mechanism_map"] = _normalize_mechanism_map(
+        output.get("mechanism_map"),
+        evidence_items=evidence_items,
+    )
+    output["mechanistic_leaps"] = _normalize_mechanistic_leaps(
+        output.get("mechanistic_leaps"),
+        evidence_items=evidence_items,
+        creativity_level=creativity_level,
+    )
+    output["cross_domain_connections"] = _normalize_cross_domain_connections(
+        output.get("cross_domain_connections")
+    )
     output["ai_generated_reasoning"] = _normalize_ai_generated_reasoning(
         output.get("ai_generated_reasoning"),
         creativity_level=creativity_level,
@@ -1525,6 +1563,22 @@ def _normalize_discovery_output(
     )
     output["unsupported_or_missing_evidence"] = _normalize_missing_evidence(
         output.get("unsupported_or_missing_evidence")
+    )
+    output["speculative_testable_hypotheses"] = _normalize_speculative_testable_hypotheses(
+        output.get("speculative_testable_hypotheses"),
+        evidence_items=evidence_items,
+        creativity_level=creativity_level,
+    )
+    output["negative_space_gaps"] = _normalize_negative_space_gaps(
+        output.get("negative_space_gaps")
+    )
+    output["validation_ladder"] = _normalize_validation_ladder(output.get("validation_ladder"))
+    output["falsification_tests"] = _normalize_falsification_tests(
+        output.get("falsification_tests")
+    )
+    output["translation_path"] = _normalize_translation_path(output.get("translation_path"))
+    output["gcc_kuwait_opportunity"] = _normalize_gcc_kuwait_opportunity_discovery(
+        output.get("gcc_kuwait_opportunity")
     )
     output["research_program"] = _normalize_research_program(
         output.get("research_program"),
@@ -1703,6 +1757,300 @@ def _normalize_missing_evidence(items: Any) -> list[dict[str, Any]]:
     return normalized
 
 
+def _normalize_evidence_ledger(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        finding = str(item.get("finding") or item.get("claim") or "").strip()
+        source_ids = _validated_source_ids(item.get("source_ids"), evidence_items=evidence_items)
+        if not finding or not source_ids:
+            continue
+        normalized.append(
+            {
+                "finding": finding,
+                "evidence_role": _allowed_value(
+                    item.get("evidence_role"),
+                    allowed=EVIDENCE_LEDGER_ROLES,
+                    fallback="contextualizes",
+                ),
+                "source_ids": source_ids,
+                "confidence": _allowed_value(
+                    item.get("confidence"),
+                    allowed=CLAIM_CONFIDENCE_VALUES,
+                    fallback="low",
+                ),
+                "what_it_does_not_prove": str(
+                    item.get("what_it_does_not_prove") or ""
+                ).strip(),
+            }
+        )
+    return normalized[:12]
+
+
+def _normalize_mechanism_map(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    open_targets_ids = {
+        item.source_key for item in evidence_items if item.source_type == "open_targets"
+    }
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        mechanism = str(item.get("mechanism") or "").strip()
+        if not mechanism:
+            continue
+        normalized.append(
+            {
+                "mechanism": mechanism,
+                "pathway_or_process": str(item.get("pathway_or_process") or "").strip(),
+                "relevant_targets_or_genes": _string_list(item.get("relevant_targets_or_genes"))[:8],
+                "open_targets_source_ids": _validated_string_ids(
+                    item.get("open_targets_source_ids") or item.get("source_ids"),
+                    allowed_ids=open_targets_ids,
+                ),
+                "biomarker_implication": str(item.get("biomarker_implication") or "").strip(),
+                "translation_limitation": str(
+                    item.get("translation_limitation") or ""
+                ).strip(),
+            }
+        )
+    return normalized[:10]
+
+
+def _normalize_mechanistic_leaps(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+    creativity_level: str,
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        leap = str(item.get("leap") or "").strip()
+        if not leap:
+            continue
+        speculative_level = _allowed_value(
+            item.get("speculation_level") or item.get("speculative_level"),
+            allowed=SPECULATIVE_LEVELS,
+            fallback="medium",
+        )
+        normalized.append(
+            {
+                "leap": leap,
+                "creative_leap_type": _allowed_value(
+                    item.get("creative_leap_type"),
+                    allowed=CREATIVE_LEAP_TYPES,
+                    fallback="other",
+                ),
+                "evidence_basis": _validated_source_ids(
+                    item.get("evidence_basis") or item.get("source_ids"),
+                    evidence_items=evidence_items,
+                ),
+                "mechanism_basis": str(item.get("mechanism_basis") or "").strip(),
+                "speculation_level": _bounded_speculative_level(
+                    speculative_level,
+                    creativity_level=creativity_level,
+                ),
+                "falsification_path": str(item.get("falsification_path") or "").strip(),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:6],
+            }
+        )
+    return normalized[:10]
+
+
+def _normalize_cross_domain_connections(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        connection = str(item.get("connection") or "").strip()
+        if not connection:
+            continue
+        normalized.append(
+            {
+                "connection": connection,
+                "domains_connected": _string_list(item.get("domains_connected"))[:6],
+                "why_it_is_interesting": str(item.get("why_it_is_interesting") or "").strip(),
+                "evidence_relationship": _allowed_value(
+                    item.get("evidence_relationship"),
+                    allowed=EVIDENCE_RELATIONSHIP_VALUES,
+                    fallback="speculative_testable",
+                ),
+                "validation_needed": str(item.get("validation_needed") or "").strip(),
+            }
+        )
+    return normalized[:10]
+
+
+def _normalize_speculative_testable_hypotheses(
+    items: Any,
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+    creativity_level: str,
+) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        hypothesis = str(item.get("hypothesis") or "").strip()
+        if not hypothesis:
+            continue
+        speculative_level = _allowed_value(
+            item.get("speculation_level") or item.get("speculative_level"),
+            allowed=SPECULATIVE_LEVELS,
+            fallback="medium",
+        )
+        normalized.append(
+            {
+                "research_direction": str(item.get("research_direction") or "").strip(),
+                "hypothesis": hypothesis,
+                "creative_leap_type": _allowed_value(
+                    item.get("creative_leap_type"),
+                    allowed=CREATIVE_LEAP_TYPES,
+                    fallback="other",
+                ),
+                "evidence_basis": _validated_source_ids(
+                    item.get("evidence_basis") or item.get("source_ids"),
+                    evidence_items=evidence_items,
+                ),
+                "mechanism_basis": str(item.get("mechanism_basis") or "").strip(),
+                "speculation_level": _bounded_speculative_level(
+                    speculative_level,
+                    creativity_level=creativity_level,
+                ),
+                "falsification_test": str(item.get("falsification_test") or "").strip(),
+                "validation_path": str(item.get("validation_path") or "").strip(),
+                "translation_stage": _allowed_value(
+                    item.get("translation_stage"),
+                    allowed=TRANSLATION_STAGES,
+                    fallback="unknown",
+                ),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:6],
+            }
+        )
+    return normalized[:8]
+
+
+def _normalize_negative_space_gaps(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        gap = str(item.get("gap") or "").strip()
+        if not gap:
+            continue
+        normalized.append(
+            {
+                "gap": gap,
+                "why_people_may_be_missing_it": str(
+                    item.get("why_people_may_be_missing_it") or ""
+                ).strip(),
+                "research_opportunity": str(item.get("research_opportunity") or "").strip(),
+                "data_or_search_needed": str(item.get("data_or_search_needed") or "").strip(),
+            }
+        )
+    return normalized[:10]
+
+
+def _normalize_validation_ladder(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        test = str(item.get("test") or "").strip()
+        if not test:
+            continue
+        normalized.append(
+            {
+                "stage": _allowed_value(
+                    item.get("stage"),
+                    allowed=VALIDATION_STAGES,
+                    fallback="mechanism_plausibility",
+                ),
+                "test": test,
+                "success_criterion": str(item.get("success_criterion") or "").strip(),
+                "failure_signal": str(item.get("failure_signal") or "").strip(),
+            }
+        )
+    return normalized[:8]
+
+
+def _normalize_falsification_tests(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        direction = str(item.get("hypothesis_or_direction") or "").strip()
+        disproof = str(item.get("what_would_disprove_it") or "").strip()
+        if not direction or not disproof:
+            continue
+        normalized.append(
+            {
+                "hypothesis_or_direction": direction,
+                "what_would_disprove_it": disproof,
+                "minimum_data_needed": str(item.get("minimum_data_needed") or "").strip(),
+            }
+        )
+    return normalized[:8]
+
+
+def _normalize_translation_path(value: Any) -> dict[str, Any]:
+    path = value if isinstance(value, dict) else {}
+    return {
+        "current_stage": _allowed_value(
+            path.get("current_stage"),
+            allowed=TRANSLATION_STAGES,
+            fallback="unknown",
+        ),
+        "next_translation_step": str(path.get("next_translation_step") or "").strip(),
+        "human_translation_considerations": _string_list(
+            path.get("human_translation_considerations")
+        )[:6],
+        "animal_or_in_vitro_bridge": str(path.get("animal_or_in_vitro_bridge") or "").strip(),
+        "translation_risks": _string_list(path.get("translation_risks"))[:6],
+    }
+
+
+def _normalize_gcc_kuwait_opportunity_discovery(value: Any) -> dict[str, Any]:
+    opportunity = value if isinstance(value, dict) else {}
+    return {
+        "opportunity": str(opportunity.get("opportunity") or "").strip(),
+        "why_gcc_kuwait_matters": str(
+            opportunity.get("why_gcc_kuwait_matters") or ""
+        ).strip(),
+        "local_context_variables": _string_list(opportunity.get("local_context_variables"))[:8],
+        "feasibility_considerations": _string_list(
+            opportunity.get("feasibility_considerations")
+        )[:8],
+        "validation_needed": str(opportunity.get("validation_needed") or "").strip(),
+    }
+
+
 def _normalize_research_program(
     value: Any,
     *,
@@ -1719,7 +2067,7 @@ def _normalize_research_program(
         "strongest_research_direction": strongest or "No strongest direction selected yet.",
         "why_this_direction_wins": str(
             program.get("why_this_direction_wins")
-            or "AI-generated prioritization based on hypothesis quality; requires validation."
+            or "Research prioritization based on hypothesis quality; requires validation."
         ).strip(),
         "recommended_first_study": str(
             program.get("recommended_first_study")
@@ -2966,10 +3314,22 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
         "### Evidence-Backed Findings",
         *_render_evidence_backed_claims(output.get("evidence_backed_claims", [])),
         "",
-        "### AI-Generated Research Ideas",
+        "### Evidence Ledger",
+        *_render_evidence_ledger(output.get("evidence_ledger", [])),
+        "",
+        "### Mechanism Map",
+        *_render_mechanism_map(output.get("mechanism_map", [])),
+        "",
+        "### Mechanistic Leaps",
+        *_render_mechanistic_leaps(output.get("mechanistic_leaps", [])),
+        "",
+        "### Cross-Domain Connections",
+        *_render_cross_domain_connections(output.get("cross_domain_connections", [])),
+        "",
+        "### Research Reasoning",
         *_render_ai_generated_reasoning(output.get("ai_generated_reasoning", [])),
         "",
-        "### Hypotheses",
+        "### Hypothesis Candidates",
     ]
     for index, hypothesis in enumerate(output.get("generated_hypotheses", []), start=1):
         if not isinstance(hypothesis, dict):
@@ -3014,7 +3374,27 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "### Missing Evidence / Gaps",
+            "### Speculative but Testable Directions",
+            *_render_speculative_testable_hypotheses(
+                output.get("speculative_testable_hypotheses", [])
+            ),
+            "",
+            "### Negative-Space Gaps",
+            *_render_negative_space_gaps(output.get("negative_space_gaps", [])),
+            "",
+            "### Validation Ladder",
+            *_render_validation_ladder(output.get("validation_ladder", [])),
+            "",
+            "### Falsification Tests",
+            *_render_falsification_tests(output.get("falsification_tests", [])),
+            "",
+            "### Translation Path",
+            *_render_translation_path(output.get("translation_path", {})),
+            "",
+            "### GCC / Kuwait Opportunity",
+            *_render_gcc_kuwait_opportunity_discovery(output.get("gcc_kuwait_opportunity", {})),
+            "",
+            "### Missing Evidence / Open Gaps",
             *_render_missing_evidence(output.get("unsupported_or_missing_evidence", [])),
             "",
             "### Strongest Research Direction",
@@ -3792,9 +4172,96 @@ def _render_evidence_backed_claims(claims: Any) -> list[str]:
     return lines or ["- No evidence-backed claims were produced from returned sources."]
 
 
+def _render_evidence_ledger(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No evidence ledger was produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('finding', '')} "
+            f"(role: {item.get('evidence_role', '')}; "
+            f"confidence: {item.get('confidence', '')}; "
+            f"source_ids: {', '.join(map(str, item.get('source_ids', [])))})"
+        )
+        if item.get("what_it_does_not_prove"):
+            lines.append(f"  Does not prove: {item.get('what_it_does_not_prove')}")
+    return lines or ["- No evidence ledger was produced."]
+
+
+def _render_mechanism_map(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No mechanism map was produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"- {item.get('mechanism', '')}")
+        if item.get("pathway_or_process"):
+            lines.append(f"  Pathway/process: {item.get('pathway_or_process')}")
+        targets = item.get("relevant_targets_or_genes", [])
+        if isinstance(targets, list) and targets:
+            lines.append(f"  Targets/genes: {', '.join(map(str, targets))}")
+        source_ids = item.get("open_targets_source_ids", [])
+        if isinstance(source_ids, list) and source_ids:
+            lines.append(f"  Open Targets signals: {', '.join(map(str, source_ids))}")
+        if item.get("biomarker_implication"):
+            lines.append(f"  Biomarker implication: {item.get('biomarker_implication')}")
+        if item.get("translation_limitation"):
+            lines.append(f"  Translation limitation: {item.get('translation_limitation')}")
+    return lines or ["- No mechanism map was produced."]
+
+
+def _render_mechanistic_leaps(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No mechanistic leaps were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(
+            "- "
+            f"{item.get('leap', '')} "
+            f"(type: {item.get('creative_leap_type', '')}; "
+            f"speculation: {item.get('speculation_level', '')})"
+        )
+        if item.get("mechanism_basis"):
+            lines.append(f"  Mechanism basis: {item.get('mechanism_basis')}")
+        source_ids = item.get("evidence_basis", [])
+        if isinstance(source_ids, list) and source_ids:
+            lines.append(f"  Evidence basis: {', '.join(map(str, source_ids))}")
+        if item.get("falsification_path"):
+            lines.append(f"  Falsification path: {item.get('falsification_path')}")
+        assumptions = item.get("unresolved_assumptions", [])
+        if isinstance(assumptions, list) and assumptions:
+            lines.append(f"  Unresolved assumptions: {', '.join(map(str, assumptions))}")
+    return lines or ["- No mechanistic leaps were produced."]
+
+
+def _render_cross_domain_connections(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No cross-domain connections were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        domains = item.get("domains_connected", [])
+        domain_label = f" ({', '.join(map(str, domains))})" if isinstance(domains, list) and domains else ""
+        lines.append(f"- {item.get('connection', '')}{domain_label}")
+        if item.get("why_it_is_interesting"):
+            lines.append(f"  Why interesting: {item.get('why_it_is_interesting')}")
+        if item.get("evidence_relationship"):
+            lines.append(f"  Evidence relationship: {item.get('evidence_relationship')}")
+        if item.get("validation_needed"):
+            lines.append(f"  Validation needed: {item.get('validation_needed')}")
+    return lines or ["- No cross-domain connections were produced."]
+
+
 def _render_ai_generated_reasoning(items: Any) -> list[str]:
     if not isinstance(items, list) or not items:
-        return ["- No AI-generated reasoning items were produced."]
+        return ["- No research reasoning items were produced."]
     lines: list[str] = []
     for item in items:
         if not isinstance(item, dict):
@@ -3811,7 +4278,111 @@ def _render_ai_generated_reasoning(items: Any) -> list[str]:
                 f"  Validation: {item.get('what_would_validate_it', '')}",
             ]
         )
-    return lines or ["- No AI-generated reasoning items were produced."]
+    return lines or ["- No research reasoning items were produced."]
+
+
+def _render_speculative_testable_hypotheses(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No speculative testable directions were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        direction = item.get("research_direction") or "Speculative direction"
+        lines.append(
+            f"- {direction}: {item.get('hypothesis', '')} "
+            f"(speculation: {item.get('speculation_level', '')}; "
+            f"translation stage: {item.get('translation_stage', '')})"
+        )
+        if item.get("mechanism_basis"):
+            lines.append(f"  Mechanism basis: {item.get('mechanism_basis')}")
+        if item.get("falsification_test"):
+            lines.append(f"  Falsification test: {item.get('falsification_test')}")
+        if item.get("validation_path"):
+            lines.append(f"  Validation path: {item.get('validation_path')}")
+    return lines or ["- No speculative testable directions were produced."]
+
+
+def _render_negative_space_gaps(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No negative-space gaps were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"- {item.get('gap', '')}")
+        if item.get("why_people_may_be_missing_it"):
+            lines.append(f"  Why this may be missed: {item.get('why_people_may_be_missing_it')}")
+        if item.get("research_opportunity"):
+            lines.append(f"  Research opportunity: {item.get('research_opportunity')}")
+        if item.get("data_or_search_needed"):
+            lines.append(f"  Data/search needed: {item.get('data_or_search_needed')}")
+    return lines or ["- No negative-space gaps were produced."]
+
+
+def _render_validation_ladder(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No validation ladder was produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"- {item.get('stage', '')}: {item.get('test', '')}")
+        if item.get("success_criterion"):
+            lines.append(f"  Success criterion: {item.get('success_criterion')}")
+        if item.get("failure_signal"):
+            lines.append(f"  Failure signal: {item.get('failure_signal')}")
+    return lines or ["- No validation ladder was produced."]
+
+
+def _render_falsification_tests(items: Any) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["- No falsification tests were produced."]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"- {item.get('hypothesis_or_direction', '')}")
+        lines.append(f"  Would be weakened/disproved by: {item.get('what_would_disprove_it', '')}")
+        if item.get("minimum_data_needed"):
+            lines.append(f"  Minimum data needed: {item.get('minimum_data_needed')}")
+    return lines or ["- No falsification tests were produced."]
+
+
+def _render_translation_path(path: Any) -> list[str]:
+    if not isinstance(path, dict) or not path:
+        return ["- No translation path was produced."]
+    lines = [
+        f"- Current stage: {path.get('current_stage', '')}",
+        f"- Next translation step: {path.get('next_translation_step', '')}",
+    ]
+    considerations = path.get("human_translation_considerations", [])
+    if isinstance(considerations, list) and considerations:
+        lines.append(f"- Human translation considerations: {', '.join(map(str, considerations))}")
+    if path.get("animal_or_in_vitro_bridge"):
+        lines.append(f"- Animal/in-vitro bridge: {path.get('animal_or_in_vitro_bridge')}")
+    risks = path.get("translation_risks", [])
+    if isinstance(risks, list) and risks:
+        lines.append(f"- Translation risks: {', '.join(map(str, risks))}")
+    return lines
+
+
+def _render_gcc_kuwait_opportunity_discovery(opportunity: Any) -> list[str]:
+    if not isinstance(opportunity, dict) or not opportunity:
+        return ["- No GCC/Kuwait opportunity was produced."]
+    lines = [
+        f"- Opportunity: {opportunity.get('opportunity', '')}",
+        f"- Why GCC/Kuwait matters: {opportunity.get('why_gcc_kuwait_matters', '')}",
+    ]
+    variables = opportunity.get("local_context_variables", [])
+    if isinstance(variables, list) and variables:
+        lines.append(f"- Local context variables: {', '.join(map(str, variables))}")
+    feasibility = opportunity.get("feasibility_considerations", [])
+    if isinstance(feasibility, list) and feasibility:
+        lines.append(f"- Feasibility considerations: {', '.join(map(str, feasibility))}")
+    if opportunity.get("validation_needed"):
+        lines.append(f"- Validation needed: {opportunity.get('validation_needed')}")
+    return lines
 
 
 def _render_missing_evidence(items: Any) -> list[str]:
@@ -3833,7 +4404,7 @@ def _render_research_program(program: Any) -> list[str]:
     if not isinstance(program, dict) or not program:
         return ["- No research-program summary was produced."]
     lines = [
-        "- Label: AI-generated research-program summary; requires validation.",
+        "- Label: Research-program summary; requires validation.",
         f"- Strongest direction: {program.get('strongest_research_direction', '')}",
         f"- Why this wins: {program.get('why_this_direction_wins', '')}",
         f"- Recommended first study: {program.get('recommended_first_study', '')}",

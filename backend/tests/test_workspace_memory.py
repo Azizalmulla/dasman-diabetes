@@ -1,6 +1,7 @@
 from dasman.memory.extractor import (
     _active_hypotheses,
     _evidence_map,
+    _mechanisms,
     _next_steps,
     _open_questions,
     _strongest_direction,
@@ -138,6 +139,77 @@ def test_discovery_extractor_normalizes_memory_shape_without_raw_inputs() -> Non
     assert hypotheses[0]["possible_mechanism"] == "Oxidative stress and endothelial dysfunction."
     assert evidence["open_targets"][0]["external_id"] == "ACE"
     assert strongest["recommended_first_study"] == "Retrospective CGM-UACR cohort study"
+
+
+def test_discovery_memory_preserves_creative_provenance_fields() -> None:
+    output = {
+        "generated_hypotheses": [
+            {
+                "short_title": "Ramadan CGM-retina stress",
+                "hypothesis": "Ramadan fasting variability may identify retinopathy risk phenotypes.",
+                "creative_leap_type": "population_context",
+                "mechanism_basis": "Intermittent fasting, dehydration, and microvascular stress.",
+                "speculation_level": "medium",
+                "falsification_path": "No association after adjustment for HbA1c and duration.",
+                "translation_stage": "retrospective_human",
+                "unresolved_assumptions": ["Fasting windows are captured accurately."],
+            }
+        ],
+        "evidence_ledger": [
+            {
+                "finding": "Returned evidence contextualizes retinopathy mechanisms.",
+                "evidence_role": "contextualizes",
+                "source_ids": ["pubmed:1"],
+                "confidence": "medium",
+            }
+        ],
+        "mechanism_map": [
+            {
+                "mechanism": "Microvascular oxidative stress",
+                "pathway_or_process": "retinal microvascular injury",
+                "relevant_targets_or_genes": ["VEGFA"],
+                "open_targets_source_ids": ["open_targets:VEGFA"],
+            }
+        ],
+        "mechanistic_leaps": [
+            {
+                "leap": "Use Ramadan-specific CGM volatility as a stress-test phenotype.",
+                "creative_leap_type": "temporal_pattern",
+                "evidence_basis": ["pubmed:1"],
+                "mechanism_basis": "Short-term glycemic oscillation may amplify vascular stress.",
+                "speculation_level": "medium",
+                "falsification_path": "No Ramadan-period effect modification.",
+                "unresolved_assumptions": ["Medication timing is measured."],
+            }
+        ],
+        "negative_space_gaps": [
+            {
+                "gap": "Few GCC-specific fasting-CGM-retina studies are available.",
+                "research_opportunity": "A local linked registry study.",
+                "data_or_search_needed": "GCC cohort with CGM and retinal imaging.",
+            }
+        ],
+        "validation_ladder": [{"stage": "retrospective_signal", "test": "Linked cohort pilot"}],
+        "translation_path": {
+            "current_stage": "retrospective_human",
+            "next_translation_step": "Prospective Ramadan CGM protocol",
+        },
+    }
+
+    hypothesis = _active_hypotheses(output)[0]
+    evidence = _evidence_map(output)
+    mechanism = _mechanisms(output)[0]
+    strongest = _strongest_direction(
+        {**output, "research_program": {"strongest_research_direction": "Ramadan CGM-retina stress"}}
+    )
+
+    assert hypothesis["creative_leap_type"] == "population_context"
+    assert hypothesis["falsification_path"] == "No association after adjustment for HbA1c and duration."
+    assert evidence["evidence_ledger"][0]["finding"].startswith("Returned evidence")
+    assert mechanism["pathway_or_process"] == "retinal microvascular injury"
+    assert strongest["translation_path"]["current_stage"] == "retrospective_human"
+    assert "Linked cohort pilot" in _next_steps(output)
+    assert _open_questions(output)[0]["question"].startswith("Few GCC-specific")
 
 
 def test_memory_extracts_experiment_designer_outputs() -> None:

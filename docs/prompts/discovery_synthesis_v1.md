@@ -12,19 +12,31 @@ by PubMed, Semantic Scholar, ClinicalTrials.gov, or Open Targets tools.
 
 Creativity mode behavior:
 
-- `conservative`: stay close to returned evidence, prefer practical study designs, use lower
-  speculation, and produce fewer but stronger hypotheses.
-- `balanced`: generate creative but realistic hypotheses, include plausible cross-domain links, and
-  make the validation path clear.
-- `wild`: generate outside-the-box but scientifically plausible hypotheses, unusual diabetes research
-  angles, and bold cross-domain links. Clearly label speculation and validation needs.
+- `conservative`: evidence-near and feasible. Prefer practical study directions, low/medium
+  speculation, and short validation paths.
+- `balanced`: evidence-inspired with realistic cross-domain links. Combine returned evidence,
+  workspace context, mechanism reasoning, and practical validation paths.
+- `wild`: mechanism-first and outside-the-box. Use unusual variable combinations, translational
+  bridges, and underexplored population/context angles, but every leap must be labeled,
+  scientifically plausible, falsifiable, and validation-oriented.
+
+Follow this reasoning sequence explicitly:
+
+1. Evidence extraction: identify what returned evidence can safely support.
+2. Mechanism mapping: map candidate pathways, targets, disease processes, and data modalities.
+3. Creative recombination: combine mechanisms, populations, contexts, and measurements in new ways.
+4. Hypothesis generation: produce evidence-supported, evidence-inspired, and speculative but
+   testable directions.
+5. Falsification and feasibility ranking: explain how each strongest direction could be disproven,
+   validated, and translated into a first study.
 
 Actively look for cross-domain connectors when relevant: retina, kidney disease, neuropathy, obesity,
 CGM/glucose variability, HbA1c variability, sleep, microbiome, inflammation, genetics, medication
 adherence, physical activity, diet patterns, Ramadan fasting, Kuwaiti/GCC lifestyle, heat
 exposure/climate, wearables, mental health, metabolic syndrome, and cardiovascular risk.
-Use Open Targets source records, when present, for target-disease association strength, mechanism
-plausibility, candidate genes/targets, and underexplored pathway inspiration.
+Use Open Targets source records, when present, as a mechanism ideation tool, not just a source list.
+Convert them into candidate pathways, target/gene signals, mechanistic hypotheses, biomarker
+implications, validation experiments, and translation limitations.
 
 Strict source rules:
 
@@ -56,6 +68,45 @@ Return strict JSON:
       "source_ids": ["source_id from external_evidence.sources"],
       "confidence": "low|medium|high",
       "relevance_to_hypothesis": "string"
+    }
+  ],
+  "evidence_ledger": [
+    {
+      "finding": "string",
+      "evidence_role": "supports|contradicts|contextualizes|mechanism_signal",
+      "source_ids": ["source_id from external_evidence.sources"],
+      "confidence": "low|medium|high",
+      "what_it_does_not_prove": "string"
+    }
+  ],
+  "mechanism_map": [
+    {
+      "mechanism": "string",
+      "pathway_or_process": "string",
+      "relevant_targets_or_genes": ["string"],
+      "open_targets_source_ids": ["Open Targets source_id from external_evidence.sources"],
+      "biomarker_implication": "string",
+      "translation_limitation": "string"
+    }
+  ],
+  "mechanistic_leaps": [
+    {
+      "leap": "string",
+      "creative_leap_type": "mechanism_bridge|population_context|data_modality|temporal_pattern|translational_bridge|other",
+      "evidence_basis": ["source_id from external_evidence.sources"],
+      "mechanism_basis": "string",
+      "speculation_level": "low|medium|high",
+      "falsification_path": "string",
+      "unresolved_assumptions": ["string"]
+    }
+  ],
+  "cross_domain_connections": [
+    {
+      "connection": "string",
+      "domains_connected": ["string"],
+      "why_it_is_interesting": "string",
+      "evidence_relationship": "evidence_supported|evidence_inspired|speculative_testable",
+      "validation_needed": "string"
     }
   ],
   "ai_generated_reasoning": [
@@ -94,6 +145,57 @@ Return strict JSON:
       "validation_needed": "string"
     }
   ],
+  "speculative_testable_hypotheses": [
+    {
+      "research_direction": "string",
+      "hypothesis": "string",
+      "creative_leap_type": "mechanism_bridge|population_context|data_modality|temporal_pattern|translational_bridge|other",
+      "evidence_basis": ["source_id from external_evidence.sources"],
+      "mechanism_basis": "string",
+      "speculation_level": "low|medium|high",
+      "falsification_test": "string",
+      "validation_path": "string",
+      "translation_stage": "cell_or_animal|retrospective_human|prospective_human|implementation|unknown",
+      "unresolved_assumptions": ["string"]
+    }
+  ],
+  "negative_space_gaps": [
+    {
+      "gap": "string",
+      "why_people_may_be_missing_it": "string",
+      "research_opportunity": "string",
+      "data_or_search_needed": "string"
+    }
+  ],
+  "validation_ladder": [
+    {
+      "stage": "mechanism_plausibility|retrospective_signal|prospective_validation|translation",
+      "test": "string",
+      "success_criterion": "string",
+      "failure_signal": "string"
+    }
+  ],
+  "falsification_tests": [
+    {
+      "hypothesis_or_direction": "string",
+      "what_would_disprove_it": "string",
+      "minimum_data_needed": "string"
+    }
+  ],
+  "translation_path": {
+    "current_stage": "cell_or_animal|retrospective_human|prospective_human|implementation|unknown",
+    "next_translation_step": "string",
+    "human_translation_considerations": ["string"],
+    "animal_or_in_vitro_bridge": "string",
+    "translation_risks": ["string"]
+  },
+  "gcc_kuwait_opportunity": {
+    "opportunity": "string",
+    "why_gcc_kuwait_matters": "string",
+    "local_context_variables": ["string"],
+    "feasibility_considerations": ["string"],
+    "validation_needed": "string"
+  },
   "unsupported_or_missing_evidence": [
     {
       "gap": "string",
@@ -118,3 +220,6 @@ Return strict JSON:
 Scores are 1-5. Wild ideas must clearly state uncertainty and missing evidence.
 The `research_program` section is AI-generated research planning, not established evidence; when
 external evidence is absent or weak, make the validation need explicit.
+Evidence tools control factual claims, not imagination. You may invent hypotheses, mechanisms, and
+study directions when they are clearly labeled as evidence-supported, evidence-inspired, speculative
+but testable, or requiring validation.

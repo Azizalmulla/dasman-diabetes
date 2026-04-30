@@ -386,6 +386,130 @@ def test_phase_2c_hypothesis_fields_and_research_program_are_preserved() -> None
     ]
 
 
+def test_discovery_research_intelligence_fields_are_validated_and_rendered() -> None:
+    pubmed_source = ExternalEvidenceItem(
+        source_type="pubmed",
+        source_name="PubMed",
+        title="Returned Ramadan source",
+        external_id="ramadan-1",
+        retrieved_at=datetime.now(UTC),
+    )
+    open_targets_source = ExternalEvidenceItem(
+        source_type="open_targets",
+        source_name="Open Targets",
+        title="VEGFA retinopathy association",
+        external_id="VEGFA",
+        retrieved_at=datetime.now(UTC),
+    )
+
+    normalized = _normalize_discovery_output(
+        {
+            "evidence_ledger": [
+                {
+                    "finding": "Returned evidence supports a mechanism signal.",
+                    "evidence_role": "mechanism_signal",
+                    "source_ids": ["pubmed:ramadan-1", "pubmed:fake"],
+                    "confidence": "medium",
+                    "what_it_does_not_prove": "It does not prove causality.",
+                }
+            ],
+            "mechanism_map": [
+                {
+                    "mechanism": "Retinal vascular stress",
+                    "pathway_or_process": "microvascular injury",
+                    "relevant_targets_or_genes": ["VEGFA"],
+                    "open_targets_source_ids": ["open_targets:VEGFA", "pubmed:ramadan-1"],
+                    "biomarker_implication": "Retina-derived features may be a proxy signal.",
+                }
+            ],
+            "mechanistic_leaps": [
+                {
+                    "leap": "Treat Ramadan fasting as a natural glucose-variability stress test.",
+                    "creative_leap_type": "population_context",
+                    "evidence_basis": ["pubmed:ramadan-1", "semantic_scholar:fake"],
+                    "mechanism_basis": "Glycemic oscillation and vascular stress.",
+                    "speculation_level": "high",
+                    "falsification_path": "No association in linked CGM-retina data.",
+                    "unresolved_assumptions": ["Fasting adherence is measurable."],
+                }
+            ],
+            "cross_domain_connections": [
+                {
+                    "connection": "Ramadan fasting, CGM variability, and retinal features.",
+                    "domains_connected": ["Ramadan", "CGM", "retina"],
+                    "why_it_is_interesting": "It creates a time-bounded physiological challenge.",
+                    "evidence_relationship": "evidence_inspired",
+                    "validation_needed": "Linked longitudinal data.",
+                }
+            ],
+            "speculative_testable_hypotheses": [
+                {
+                    "research_direction": "Ramadan CGM-retina signal",
+                    "hypothesis": "Fasting-period variability identifies retinopathy-risk phenotypes.",
+                    "creative_leap_type": "temporal_pattern",
+                    "evidence_basis": ["pubmed:ramadan-1"],
+                    "mechanism_basis": "Microvascular stress response.",
+                    "speculation_level": "high",
+                    "falsification_test": "No signal after confounder adjustment.",
+                    "validation_path": "Retrospective pilot then prospective protocol.",
+                    "translation_stage": "retrospective_human",
+                }
+            ],
+            "negative_space_gaps": [
+                {
+                    "gap": "GCC Ramadan fasting context is undermeasured.",
+                    "why_people_may_be_missing_it": "Most studies ignore temporal fasting context.",
+                    "research_opportunity": "Kuwait-linked CGM and retinal imaging cohorts.",
+                    "data_or_search_needed": "Local fasting-window and CGM data.",
+                }
+            ],
+            "validation_ladder": [
+                {
+                    "stage": "retrospective_signal",
+                    "test": "Pilot linked CGM-retina analysis.",
+                    "success_criterion": "Independent signal beyond HbA1c.",
+                    "failure_signal": "No effect modification.",
+                }
+            ],
+            "falsification_tests": [
+                {
+                    "hypothesis_or_direction": "Ramadan CGM-retina signal",
+                    "what_would_disprove_it": "No reproducible association.",
+                    "minimum_data_needed": "CGM, fasting windows, retina outcome.",
+                }
+            ],
+            "translation_path": {
+                "current_stage": "retrospective_human",
+                "next_translation_step": "Prospective Ramadan monitoring protocol.",
+            },
+            "gcc_kuwait_opportunity": {
+                "opportunity": "A Kuwait-focused fasting-CGM-retina cohort.",
+                "why_gcc_kuwait_matters": "Ramadan fasting context is common and measurable.",
+                "local_context_variables": ["fasting duration", "heat exposure"],
+            },
+        },
+        prompt="Ramadan CGM retina GCC",
+        creativity_level="wild",
+        evidence_status="real_external_evidence",
+        evidence_items=[pubmed_source, open_targets_source],
+    )
+
+    assert normalized["evidence_ledger"][0]["source_ids"] == ["pubmed:ramadan-1"]
+    assert normalized["mechanism_map"][0]["open_targets_source_ids"] == ["open_targets:VEGFA"]
+    assert normalized["mechanistic_leaps"][0]["evidence_basis"] == ["pubmed:ramadan-1"]
+    assert normalized["speculative_testable_hypotheses"][0]["translation_stage"] == (
+        "retrospective_human"
+    )
+
+    rendered = render_discovery_markdown(
+        {**normalized, "sources_used": [pubmed_source.to_dict(), open_targets_source.to_dict()]}
+    )
+    assert "Mechanistic Leaps" in rendered
+    assert "Speculative but Testable Directions" in rendered
+    assert "AI-Generated Research Ideas" not in rendered
+    assert "pubmed:fake" not in rendered
+
+
 def test_novelty_output_validates_source_ids_and_scrubs_fake_citations() -> None:
     paper_source = ExternalEvidenceItem(
         source_type="semantic_scholar",

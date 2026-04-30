@@ -128,6 +128,8 @@ class ContextBudgeter:
                     "why_this_direction_wins",
                     "recommended_first_study",
                     "possible_publication_angle",
+                    "translation_path",
+                    "gcc_kuwait_opportunity",
                 ],
                 500,
             ),
@@ -141,14 +143,48 @@ class ContextBudgeter:
                         "evidence_strength",
                         "supporting_source_ids",
                         "next_experiment",
+                        "creative_leap_type",
+                        "speculation_level",
+                        "falsification_path",
+                        "translation_stage",
                     ],
                     420,
                 )
                 for item in _as_list(state.get("active_hypotheses"))[:3]
             ],
             "mechanisms": [
-                _compact_mapping(item, ["source", "mechanism", "speculative_level"], 320)
+                _compact_mapping(
+                    item,
+                    [
+                        "source",
+                        "mechanism",
+                        "pathway_or_process",
+                        "creative_leap_type",
+                        "speculative_level",
+                        "falsification_path",
+                    ],
+                    320,
+                )
                 for item in _as_list(state.get("mechanisms"))[:5]
+            ],
+            "creative_provenance": [
+                _compact_mapping(
+                    item,
+                    [
+                        "summary",
+                        "creative_leap_type",
+                        "speculation_level",
+                        "mechanism_basis",
+                        "falsification_path",
+                        "translation_stage",
+                    ],
+                    320,
+                )
+                for item in _as_list(
+                    state.get("artifacts", {}).get("creative_provenance")
+                    if isinstance(state.get("artifacts"), dict)
+                    else []
+                )[:4]
             ],
             "open_questions": [
                 _compact_mapping(item, ["question", "why_it_matters"], 300)
@@ -164,6 +200,7 @@ class ContextBudgeter:
             "current_research_goal": compact.get("current_research_goal"),
             "strongest_direction": compact.get("strongest_direction"),
             "active_hypotheses": compact.get("active_hypotheses", [])[:2],
+            "creative_provenance": compact.get("creative_provenance", [])[:2],
             "open_questions": compact.get("open_questions", [])[:3],
             "next_steps": compact.get("next_steps", [])[:3],
             "source_ids": compact.get("source_ids", [])[:10],

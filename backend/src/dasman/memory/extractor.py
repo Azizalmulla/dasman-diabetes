@@ -153,6 +153,45 @@ def _active_hypotheses(output: dict[str, Any]) -> list[dict[str, Any]]:
                 "next_experiment": _text(item.get("next_experiment")),
                 "critic_review": _text(item.get("critic_review")),
                 "validation_needed": _text(item.get("validation_needed")),
+                "creative_leap_type": _text(item.get("creative_leap_type")),
+                "evidence_basis": _string_list(item.get("evidence_basis"))[:8],
+                "mechanism_basis": _text(item.get("mechanism_basis")),
+                "speculation_level": _text(
+                    item.get("speculation_level") or item.get("speculative_level")
+                ),
+                "falsification_path": _text(
+                    item.get("falsification_path") or item.get("falsification_test")
+                ),
+                "translation_stage": _text(item.get("translation_stage")),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
+            }
+        )
+    speculative = output.get("speculative_testable_hypotheses")
+    for item in (speculative if isinstance(speculative, list) else [])[:4]:
+        if not isinstance(item, dict):
+            continue
+        hypothesis = _text(item.get("hypothesis"))
+        if not hypothesis:
+            continue
+        normalized.append(
+            {
+                "short_title": _text(item.get("research_direction") or hypothesis, 160),
+                "hypothesis": hypothesis,
+                "hypothesis_type": "speculative_testable",
+                "possible_mechanism": _text(item.get("mechanism_basis")),
+                "evidence_strength": "speculative",
+                "supporting_source_ids": _string_list(item.get("evidence_basis"))[:8],
+                "next_experiment": _text(
+                    item.get("validation_path") or item.get("falsification_test")
+                ),
+                "validation_needed": _text(item.get("validation_path")),
+                "creative_leap_type": _text(item.get("creative_leap_type")),
+                "evidence_basis": _string_list(item.get("evidence_basis"))[:8],
+                "mechanism_basis": _text(item.get("mechanism_basis")),
+                "speculation_level": _text(item.get("speculation_level")),
+                "falsification_path": _text(item.get("falsification_test")),
+                "translation_stage": _text(item.get("translation_stage")),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
             }
         )
     return normalized
@@ -161,8 +200,10 @@ def _active_hypotheses(output: dict[str, Any]) -> list[dict[str, Any]]:
 def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
     sources = output.get("sources_used")
     claims = output.get("evidence_backed_claims")
+    evidence_ledger = output.get("evidence_ledger")
     gaps = (
         output.get("unsupported_or_missing_evidence")
+        or output.get("negative_space_gaps")
         or output.get("research_gaps")
         or output.get("underexplored_gaps")
     )
@@ -187,6 +228,17 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
             }
             for claim in (claims if isinstance(claims, list) else [])[:12]
             if isinstance(claim, dict)
+        ],
+        "evidence_ledger": [
+            {
+                "finding": _text(item.get("finding")),
+                "evidence_role": _text(item.get("evidence_role")),
+                "source_ids": _string_list(item.get("source_ids"))[:8],
+                "confidence": _text(item.get("confidence")),
+                "what_it_does_not_prove": _text(item.get("what_it_does_not_prove")),
+            }
+            for item in (evidence_ledger if isinstance(evidence_ledger, list) else [])[:12]
+            if isinstance(item, dict)
         ],
         "sources": [
             {
@@ -214,6 +266,37 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
 
 def _mechanisms(output: dict[str, Any]) -> list[dict[str, Any]]:
     mechanisms: list[dict[str, Any]] = []
+    mechanism_map = output.get("mechanism_map")
+    for item in mechanism_map if isinstance(mechanism_map, list) else []:
+        if not isinstance(item, dict):
+            continue
+        mechanisms.append(
+            {
+                "source": "mechanism_map",
+                "mechanism": _text(item.get("mechanism")),
+                "pathway_or_process": _text(item.get("pathway_or_process")),
+                "relevant_targets_or_genes": _string_list(item.get("relevant_targets_or_genes"))[:8],
+                "open_targets_source_ids": _string_list(item.get("open_targets_source_ids"))[:8],
+                "biomarker_implication": _text(item.get("biomarker_implication")),
+                "translation_limitation": _text(item.get("translation_limitation")),
+            }
+        )
+    leaps = output.get("mechanistic_leaps")
+    for item in leaps if isinstance(leaps, list) else []:
+        if not isinstance(item, dict):
+            continue
+        mechanisms.append(
+            {
+                "source": "mechanistic_leap",
+                "mechanism": _text(item.get("leap")),
+                "creative_leap_type": _text(item.get("creative_leap_type")),
+                "evidence_basis": _string_list(item.get("evidence_basis"))[:8],
+                "mechanism_basis": _text(item.get("mechanism_basis")),
+                "speculative_level": _text(item.get("speculation_level")),
+                "falsification_path": _text(item.get("falsification_path")),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
+            }
+        )
     for hypothesis in _active_hypotheses(output):
         if hypothesis.get("possible_mechanism"):
             mechanisms.append(
@@ -260,19 +343,32 @@ def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
                 "summary": _artifact_summary(output),
             }
         ],
+        "creative_provenance": _creative_provenance(agent_run, output),
     }
 
 
 def _strongest_direction(output: dict[str, Any]) -> dict[str, Any]:
     program = output.get("research_program")
     if isinstance(program, dict):
-        return {
+        strongest = {
             "direction": _text(program.get("strongest_research_direction")),
             "why_this_direction_wins": _text(program.get("why_this_direction_wins")),
             "recommended_first_study": _text(program.get("recommended_first_study")),
             "minimum_dataset_needed": _text(program.get("minimum_dataset_needed")),
             "possible_publication_angle": _text(program.get("possible_publication_angle")),
         }
+        translation_path = output.get("translation_path")
+        if isinstance(translation_path, dict):
+            strongest["translation_path"] = {
+                "current_stage": _text(translation_path.get("current_stage")),
+                "next_translation_step": _text(translation_path.get("next_translation_step")),
+            }
+        gcc_kuwait_opportunity = output.get("gcc_kuwait_opportunity")
+        if isinstance(gcc_kuwait_opportunity, dict):
+            strongest["gcc_kuwait_opportunity"] = _text(
+                gcc_kuwait_opportunity.get("opportunity")
+            )
+        return strongest
     hypotheses = _active_hypotheses(output)
     if output.get("final_recommendation"):
         recommendation = output.get("final_recommendation")
@@ -302,6 +398,7 @@ def _strongest_direction(output: dict[str, Any]) -> dict[str, Any]:
 def _open_questions(output: dict[str, Any]) -> list[dict[str, str]]:
     gaps = (
         output.get("unsupported_or_missing_evidence")
+        or output.get("negative_space_gaps")
         or output.get("research_gaps")
         or output.get("underexplored_gaps")
     )
@@ -322,6 +419,19 @@ def _open_questions(output: dict[str, Any]) -> list[dict[str, str]]:
         {"question": item, "why_it_matters": "", "suggested_search_or_data_needed": ""}
         for item in _string_list(output.get("possible_follow_up_questions"))
     )
+    questions.extend(
+        {
+            "question": _text(item.get("gap")),
+            "why_it_matters": _text(item.get("research_opportunity")),
+            "suggested_search_or_data_needed": _text(item.get("data_or_search_needed")),
+        }
+        for item in (
+            output.get("negative_space_gaps")
+            if isinstance(output.get("negative_space_gaps"), list)
+            else []
+        )
+        if isinstance(item, dict)
+    )
     return questions
 
 
@@ -337,6 +447,21 @@ def _next_steps(output: dict[str, Any]) -> list[str]:
         next_experiment = _text(hypothesis.get("next_experiment"))
         if next_experiment:
             steps.append(next_experiment)
+    validation_ladder = output.get("validation_ladder")
+    steps.extend(
+        _text(item.get("test"))
+        for item in (validation_ladder if isinstance(validation_ladder, list) else [])[:4]
+        if isinstance(item, dict)
+    )
+    falsification_tests = output.get("falsification_tests")
+    steps.extend(
+        _text(item.get("what_would_disprove_it"))
+        for item in (falsification_tests if isinstance(falsification_tests, list) else [])[:4]
+        if isinstance(item, dict)
+    )
+    translation_path = output.get("translation_path")
+    if isinstance(translation_path, dict):
+        steps.append(_text(translation_path.get("next_translation_step")))
     steps.extend(_string_list(output.get("next_steps")))
     steps.extend(_string_list(output.get("recommended_next_steps")))
     steps.extend(_string_list(output.get("suggested_next_steps")))
@@ -384,6 +509,12 @@ def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any
             key="claim",
             limit=16,
         ),
+        "evidence_ledger": _dedupe_dicts(
+            list(current.get("evidence_ledger") or [])
+            + list(previous_map.get("evidence_ledger") or []),
+            key="finding",
+            limit=16,
+        ),
         "sources": _dedupe_dicts(
             list(current.get("sources") or []) + list(previous_map.get("sources") or []),
             key="source_id",
@@ -419,8 +550,60 @@ def _merge_artifacts(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
             key="agent_run_id",
             limit=10,
         ),
+        "creative_provenance": _dedupe_dicts(
+            list(current.get("creative_provenance") or [])
+            + list(previous_map.get("creative_provenance") or []),
+            key="provenance_key",
+            limit=16,
+        ),
     }
     return merged
+
+
+def _creative_provenance(agent_run: AgentRun, output: dict[str, Any]) -> list[dict[str, Any]]:
+    provenance: list[dict[str, Any]] = []
+    for item in output.get("mechanistic_leaps") if isinstance(output.get("mechanistic_leaps"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        leap = _text(item.get("leap"), 300)
+        if not leap:
+            continue
+        provenance.append(
+            {
+                "provenance_key": f"{agent_run.id}:leap:{leap}",
+                "agent_run_id": str(agent_run.id),
+                "creative_leap_type": _text(item.get("creative_leap_type")),
+                "evidence_basis": _string_list(item.get("evidence_basis"))[:8],
+                "mechanism_basis": _text(item.get("mechanism_basis")),
+                "speculation_level": _text(item.get("speculation_level")),
+                "falsification_path": _text(item.get("falsification_path")),
+                "translation_stage": "",
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
+                "summary": leap,
+            }
+        )
+    speculative = output.get("speculative_testable_hypotheses")
+    for item in speculative if isinstance(speculative, list) else []:
+        if not isinstance(item, dict):
+            continue
+        hypothesis = _text(item.get("hypothesis"), 300)
+        if not hypothesis:
+            continue
+        provenance.append(
+            {
+                "provenance_key": f"{agent_run.id}:hypothesis:{hypothesis}",
+                "agent_run_id": str(agent_run.id),
+                "creative_leap_type": _text(item.get("creative_leap_type")),
+                "evidence_basis": _string_list(item.get("evidence_basis"))[:8],
+                "mechanism_basis": _text(item.get("mechanism_basis")),
+                "speculation_level": _text(item.get("speculation_level")),
+                "falsification_path": _text(item.get("falsification_test")),
+                "translation_stage": _text(item.get("translation_stage")),
+                "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
+                "summary": hypothesis,
+            }
+        )
+    return provenance[:12]
 
 
 def _artifact_summary(output: dict[str, Any]) -> str:
