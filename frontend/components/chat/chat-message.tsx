@@ -3,6 +3,7 @@ import type { AgentRun, Message } from "@/lib/api";
 import { ResearchBrief } from "./research-brief";
 
 type ChatMessageLike = Pick<Message, "role" | "content_md"> & {
+  id?: string;
   agent_run_id?: string | null;
 };
 
@@ -18,7 +19,10 @@ export function ChatMessage({
   const isWorkflowBrief = !isUser && agentRun && ["discovery", "novelty", "experiment", "report"].includes(agentRun.mode);
   const isLoadingWorkflow = !isUser && message.agent_run_id && !agentRun;
   return (
-    <article className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+    <article
+      id={message.agent_run_id ? `run-${message.agent_run_id}` : message.id ? `message-${message.id}` : undefined}
+      className={`scroll-mt-8 ${isUser ? "flex justify-end" : "flex justify-start"}`}
+    >
       <div className={isUser ? "max-w-[82%] space-y-1" : "w-full space-y-1"}>
         <p
           className={`text-xs font-medium uppercase tracking-wider text-text-muted ${

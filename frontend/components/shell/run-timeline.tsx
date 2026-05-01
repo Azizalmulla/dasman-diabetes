@@ -17,6 +17,11 @@ function statusTone(status: string): "neutral" | "muted" | "success" | "danger" 
   return "muted";
 }
 
+function statusLabel(status: string) {
+  if (status === "succeeded") return "completed";
+  return status;
+}
+
 export function RunTimeline({
   run,
   events,
@@ -27,7 +32,7 @@ export function RunTimeline({
   if (!run) {
     return (
       <p className="text-sm text-text-secondary">
-        No active run. Start a tool from the sidebar or send a prompt to see its timeline here.
+        Workflow activity will appear here after a run starts.
       </p>
     );
   }
@@ -38,8 +43,8 @@ export function RunTimeline({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-1.5">
-        <Pill tone={failed ? "danger" : run.status === "completed" ? "success" : "neutral"}>
-          {run.status}
+        <Pill tone={failed ? "danger" : run.status === "completed" || run.status === "succeeded" ? "success" : "neutral"}>
+          {statusLabel(run.status)}
         </Pill>
         {evidence ? <Pill tone="muted">Evidence: {evidence}</Pill> : null}
         {run.model_used ? <Pill tone="muted">{run.model_used}</Pill> : null}
@@ -69,7 +74,7 @@ export function RunTimeline({
                 </p>
               ) : null}
             </div>
-            <Pill tone={statusTone(step.status)}>{step.status}</Pill>
+            <Pill tone={statusTone(step.status)}>{statusLabel(step.status)}</Pill>
           </li>
         ))}
       </ol>

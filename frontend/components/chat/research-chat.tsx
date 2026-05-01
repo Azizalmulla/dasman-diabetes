@@ -163,6 +163,12 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     node.scrollTop = node.scrollHeight;
   }, [messages, pendingPrompt, localTurns, running]);
 
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (!hash) return;
+    document.getElementById(hash)?.scrollIntoView({ block: "start" });
+  }, [messages, agentRunsById]);
+
   async function handleSubmit(prompt: string) {
     const token = getAccessToken();
     if (!token) {
@@ -175,7 +181,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     setPendingPrompt(prompt);
     setPendingAssistantLabel(activeTool === "auto" ? "Routing your question…" : "Preparing tool run…");
     setStreamEvents([]);
-    setRightPanelTab("run");
+    setRightPanelTab("activity");
 
     try {
       const routing = await routeIntent({ prompt, token });

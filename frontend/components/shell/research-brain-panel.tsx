@@ -139,6 +139,23 @@ export function ResearchBrainPanel({
         />
       </PanelSection>
 
+      <PanelSection title="Evidence Gaps">
+        <CompactList
+          items={[
+            ...objectListToStrings(valueAsList(evidence.limitations_or_weak_evidence), [
+              "gap",
+              "why_it_matters",
+            ]),
+            ...valueAsList(evidence.translation_limitations).map(String),
+            ...objectListToStrings(valueAsList(evidence.dataset_reuse_opportunities), [
+              "dataset_reuse_opportunity",
+              "translation_limitation",
+            ]),
+          ]}
+          empty="No evidence gaps captured yet."
+        />
+      </PanelSection>
+
       <PanelSection title="Open Questions">
         <CompactList
           items={objectListToStrings(state.open_questions, ["question", "why_it_matters"])}
@@ -150,7 +167,7 @@ export function ResearchBrainPanel({
         <CompactList items={state.next_steps ?? []} empty="No next steps captured yet." />
       </PanelSection>
 
-      <PanelSection title="Sources / Artifacts / Files">
+      <PanelSection title="Workspace Counts">
         <div className="space-y-2 text-xs text-text-secondary">
           <p>{countLabel(valueAsList(evidence.sources).length, "source")}</p>
           <p>{countLabel(numberCount(liveCounts.runs), "run")}</p>

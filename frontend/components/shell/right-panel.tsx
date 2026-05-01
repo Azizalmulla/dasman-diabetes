@@ -1,6 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 import { cn } from "@/lib/cn";
+import type { AgentRun, WorkspaceOverview } from "@/lib/api";
+import { apiRequest, getAccessToken } from "@/lib/api";
 
 import { ArtifactsPanel } from "./artifacts-panel";
 import { FilesPanel } from "./files-panel";
@@ -11,10 +15,10 @@ import { SourcesList } from "./sources-list";
 
 const TABS: Array<{ id: RightPanelTabId; label: string }> = [
   { id: "brain", label: "Brain" },
-  { id: "sources", label: "Sources" },
-  { id: "artifacts", label: "Artifacts" },
+  { id: "evidence", label: "Evidence" },
+  { id: "outputs", label: "Outputs" },
   { id: "files", label: "Files" },
-  { id: "run", label: "Run" },
+  { id: "activity", label: "Activity" },
 ];
 
 export function RightPanel({
@@ -27,6 +31,8 @@ export function RightPanel({
   onToggle?: () => void;
 }) {
   const { rightPanelTab, setRightPanelTab, latestRun, streamEvents } = useShell();
+  const hydratedRun = useLatestWorkspaceRun(workspaceId, latestRun?.id ?? null);
+  const visibleRun = latestRun ?? hydratedRun;
 
   if (collapsed) {
     return (
@@ -46,7 +52,7 @@ export function RightPanel({
   return (
     <aside className="flex h-screen w-[380px] shrink-0 flex-col border-l border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
-        <p className="text-sm font-medium text-text">Research Brain</p>
+        <p className="text-sm font-medium text-text">Workspace Context</p>
         <button
           type="button"
           onClick={onToggle}
@@ -77,17 +83,56 @@ export function RightPanel({
 
       <div className="flex-1 overflow-y-auto p-4">
         {rightPanelTab === "brain" ? (
-          <ResearchBrainPanel workspaceId={workspaceId} refreshKey={latestRun?.id ?? null} />
-        ) : rightPanelTab === "sources" ? (
-          <SourcesList run={latestRun} />
-        ) : rightPanelTab === "artifacts" ? (
-          <ArtifactsPanel workspaceId={workspaceId} refreshKey={latestRun?.id ?? null} />
+          <ResearchBrainPanel workspaceId={workspaceId} refreshKey={visibleRun?.id ?? null} />
+        ) : rightPanelTab === "evidence" ? (
+          <SourcesList workspaceId={workspaceId} run={visibleRun} refreshKey={visibleRun?.id ?? null} />
+        ) : rightPanelTab === "outputs" ? (
+          <ArtifactsPanel workspaceId={workspaceId} refreshKey={visibleRun?.id ?? null} />
         ) : rightPanelTab === "files" ? (
           <FilesPanel workspaceId={workspaceId} />
         ) : (
-          <RunTimeline run={latestRun} events={streamEvents} />
+          <RunTimeline run={visibleRun} events={streamEvents} />
         )}
       </div>
     </aside>
   );
+}
+
+function useLatestWorkspaceRun(workspaceId: string | undefined, refreshKey: string | null) {
+  const [run, setRun] = useState<AgentRun | null>(null);
+
+  useEffect(() => {
+    if (!workspaceId) {
+      return;
+    }
+    let cancelled = false;
+    async function loadRun() {
+      const token = getAccessToken();
+      if (!token) return;
+      try {
+        const overview = await apiRequest<WorkspaceOverview>(
+          `/api/workspaces/${workspaceId}/overview`,
+          { token },
+        );
+        const latestRunId = overview.recent_agent_runs[0]?.id;
+        if (!latestRunId) {
+          if (!cancelled) setRun(null);
+          return;
+        }
+        const response = await apiRequest<{ agent_run: AgentRun }>(
+          `/api/agent-runs/${latestRunId}`,
+          { token },
+        );
+        if (!cancelled) setRun(response.agent_run);
+      } catch {
+        if (!cancelled) setRun(null);
+      }
+    }
+    loadRun();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey, workspaceId]);
+
+  return run;
 }

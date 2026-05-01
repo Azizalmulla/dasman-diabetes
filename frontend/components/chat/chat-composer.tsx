@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -30,6 +31,14 @@ export function ChatComposer({
   const [value, setValue] = useState("");
   const inputId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    function focusComposer() {
+      textareaRef.current?.focus();
+    }
+    window.addEventListener("dasman:new-research-chat", focusComposer);
+    return () => window.removeEventListener("dasman:new-research-chat", focusComposer);
+  }, []);
 
   function submit() {
     const trimmed = value.trim();
