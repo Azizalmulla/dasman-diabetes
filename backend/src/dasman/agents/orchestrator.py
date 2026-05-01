@@ -1602,6 +1602,33 @@ def _normalize_discovery_output(
         hypotheses=output["generated_hypotheses"],
         creativity_level=creativity_level,
     )
+    output["discovery_execution_brief"] = _normalize_discovery_execution_brief(
+        output.get("discovery_execution_brief"),
+        output=output,
+        evidence_items=evidence_items,
+    )
+    output.update(
+        {
+            key: output["discovery_execution_brief"].get(key)
+            for key in (
+                "research_thesis",
+                "dasman_gcc_relevance",
+                "evidence_map",
+                "primary_hypothesis",
+                "secondary_hypothesis",
+                "intervention_or_modification_hypothesis",
+                "mechanistic_model",
+                "operational_study_design",
+                "ai_data_science_plan",
+                "scientific_rigor_panel",
+                "clinical_translation_pathway",
+                "execution_roadmap",
+                "limitations",
+                "exportable_outputs",
+            )
+            if output["discovery_execution_brief"].get(key) not in (None, "", [], {})
+        }
+    )
     output.setdefault("overall_limitations", [])
     output.setdefault("suggested_next_steps", [])
     return _sanitize_unapproved_source_claims(output, evidence_items=evidence_items)
@@ -2129,6 +2156,338 @@ def _normalize_research_program(
         "next_3_steps": _string_list(program.get("next_3_steps"))[:3]
         or _default_next_steps(creativity_level),
     }
+
+
+def _normalize_discovery_execution_brief(
+    value: Any,
+    *,
+    output: dict[str, Any],
+    evidence_items: list[ExternalEvidenceItem],
+) -> dict[str, Any]:
+    source = value if isinstance(value, dict) else output
+    program = output.get("research_program") if isinstance(output.get("research_program"), dict) else {}
+    gcc = (
+        output.get("gcc_kuwait_opportunity")
+        if isinstance(output.get("gcc_kuwait_opportunity"), dict)
+        else {}
+    )
+    translation = output.get("translation_path") if isinstance(output.get("translation_path"), dict) else {}
+    hypotheses = output.get("generated_hypotheses") if isinstance(output.get("generated_hypotheses"), list) else []
+    evidence_rows = _normalize_execution_evidence_map(
+        source.get("evidence_map"),
+        output=output,
+        evidence_items=evidence_items,
+    )
+    primary = _normalize_execution_hypothesis(
+        source.get("primary_hypothesis"),
+        fallback=hypotheses[0] if hypotheses else {},
+        label="Primary Hypothesis",
+    )
+    secondary = _normalize_execution_hypothesis(
+        source.get("secondary_hypothesis"),
+        fallback=hypotheses[1] if len(hypotheses) > 1 else {},
+        label="Secondary Hypothesis",
+        required=False,
+    )
+    intervention = _normalize_execution_hypothesis(
+        source.get("intervention_or_modification_hypothesis"),
+        fallback=hypotheses[2] if len(hypotheses) > 2 else {},
+        label="Intervention / Modification Hypothesis",
+        required=False,
+    )
+    brief = {
+        "research_thesis": _text_or_fallback(
+            source.get("research_thesis"),
+            program.get("strongest_research_direction"),
+            output.get("research_goal_interpretation"),
+        ),
+        "dasman_gcc_relevance": _text_or_fallback(
+            source.get("dasman_gcc_relevance"),
+            gcc.get("why_gcc_kuwait_matters"),
+            gcc.get("opportunity"),
+        ),
+        "evidence_map": evidence_rows,
+        "primary_hypothesis": primary,
+        "secondary_hypothesis": secondary,
+        "intervention_or_modification_hypothesis": intervention,
+        "mechanistic_model": _normalize_mechanistic_model(
+            source.get("mechanistic_model"),
+            output=output,
+        ),
+        "operational_study_design": _normalize_named_text_fields(
+            source.get("operational_study_design"),
+            [
+                "population",
+                "cohort_size",
+                "timeline",
+                "inclusion_exclusion_criteria",
+                "cgm_features",
+                "retinal_octa_endpoints",
+                "confounders",
+                "progression_definition",
+                "required_dataset",
+                "feasibility_notes",
+            ],
+            fallback={
+                "population": "",
+                "cohort_size": "",
+                "timeline": "",
+                "required_dataset": program.get("minimum_dataset_needed", ""),
+                "feasibility_notes": program.get("recommended_first_study", ""),
+            },
+        ),
+        "ai_data_science_plan": _normalize_named_text_fields(
+            source.get("ai_data_science_plan"),
+            [
+                "feature_engineering",
+                "model_type",
+                "validation_method",
+                "calibration_strategy",
+                "explainability",
+                "leakage_overfitting_risks",
+                "external_validation",
+            ],
+        ),
+        "scientific_rigor_panel": _normalize_named_text_fields(
+            source.get("scientific_rigor_panel"),
+            [
+                "novelty_score",
+                "feasibility_score",
+                "clinical_impact_score",
+                "evidence_strength",
+                "validation_burden",
+                "main_risk_of_failure",
+                "reviewer_objection",
+                "system_response",
+            ],
+            fallback=_rigor_fallback(hypotheses, evidence_rows),
+        ),
+        "clinical_translation_pathway": _normalize_named_text_fields(
+            source.get("clinical_translation_pathway"),
+            [
+                "counseling_tool",
+                "risk_score",
+                "intervention",
+                "clinical_decision_support",
+                "validation_required",
+            ],
+            fallback={
+                "validation_required": translation.get("next_translation_step", ""),
+                "clinical_decision_support": "Not clinically ready; requires prospective validation.",
+            },
+        ),
+        "execution_roadmap": _normalize_named_text_fields(
+            source.get("execution_roadmap"),
+            ["pilot_study", "main_cohort", "intervention_trial", "publication_path"],
+            fallback={
+                "pilot_study": program.get("recommended_first_study", ""),
+                "publication_path": program.get("possible_publication_angle", ""),
+            },
+        ),
+        "limitations": _string_list(source.get("limitations"))
+        or _string_list(output.get("overall_limitations"))
+        or _string_list(output.get("unsupported_or_missing_evidence")),
+        "exportable_outputs": _string_list(source.get("exportable_outputs"))
+        or [
+            "Grant abstract",
+            "IRB protocol",
+            "Paper outline",
+            "Slide deck",
+            "Statistical analysis plan",
+        ],
+    }
+    return {key: value for key, value in brief.items() if value not in (None, "", [], {})}
+
+
+def _normalize_execution_evidence_map(
+    rows: Any,
+    *,
+    output: dict[str, Any],
+    evidence_items: list[ExternalEvidenceItem],
+) -> list[dict[str, Any]]:
+    source_rows = rows if isinstance(rows, list) else []
+    if not source_rows:
+        source_rows = [
+            {
+                "claim": item.get("finding") or item.get("claim"),
+                "supporting_sources": item.get("source_ids"),
+                "evidence_strength": item.get("confidence"),
+                "gap": item.get("what_it_does_not_prove") or item.get("translation_limitation"),
+                "how_this_study_fills_the_gap": item.get("dataset_reuse_opportunity")
+                or "A dedicated study would test whether this evidence signal generalizes to the proposed population, data modality, and clinical context.",
+            }
+            for item in output.get("evidence_ledger", [])
+            if isinstance(item, dict)
+        ]
+    if not source_rows:
+        source_rows = [
+            {
+                "claim": item.get("claim"),
+                "supporting_sources": item.get("source_ids"),
+                "evidence_strength": item.get("confidence"),
+                "gap": "The evidence supports context or plausibility, not the complete proposed study.",
+                "how_this_study_fills_the_gap": "The proposed study directly tests the combined research question.",
+            }
+            for item in output.get("evidence_backed_claims", [])
+            if isinstance(item, dict)
+        ]
+    normalized: list[dict[str, Any]] = []
+    for row in source_rows:
+        if not isinstance(row, dict):
+            continue
+        source_ids = _validated_source_ids(
+            row.get("supporting_source_ids")
+            or row.get("supporting_sources")
+            or row.get("source_ids"),
+            evidence_items=evidence_items,
+        )
+        claim = str(row.get("claim") or row.get("finding") or "").strip()
+        if not claim:
+            continue
+        context = _evidence_context_for_source_ids(source_ids, evidence_items=evidence_items)
+        normalized.append(
+            {
+                "claim": claim,
+                "supporting_source_ids": source_ids,
+                "supporting_sources": _source_labels_for_ids(
+                    source_ids,
+                    evidence_items=evidence_items,
+                    what_it_supports=claim,
+                ),
+                "evidence_strength": _allowed_value(
+                    row.get("evidence_strength") or row.get("confidence"),
+                    allowed=CLAIM_CONFIDENCE_VALUES | {"weak", "moderate", "strong", "indirect"},
+                    fallback="weak" if not source_ids else "moderate",
+                ),
+                "evidence_tier": context["evidence_tier"] if source_ids else "speculative_testable_hypothesis",
+                "species_context": context["species_context"] if source_ids else "unknown",
+                "gap": str(row.get("gap") or row.get("what_it_does_not_prove") or "").strip(),
+                "how_this_study_fills_the_gap": str(
+                    row.get("how_this_study_fills_the_gap") or ""
+                ).strip(),
+            }
+        )
+    return normalized[:8]
+
+
+def _source_labels_for_ids(
+    source_ids: list[str],
+    *,
+    evidence_items: list[ExternalEvidenceItem],
+    what_it_supports: str,
+) -> list[dict[str, Any]]:
+    by_id = {item.source_key: item for item in evidence_items}
+    labels: list[dict[str, Any]] = []
+    for source_id in source_ids:
+        item = by_id.get(source_id)
+        if item is None:
+            continue
+        labels.append(
+            {
+                "source_id": source_id,
+                "label": _source_display_label(item),
+                "title": item.title,
+                "year_or_date": item.year_or_date or "",
+                "journal_or_source": item.journal_or_venue or item.source_name,
+                "pmid_doi_nct": item.doi or item.external_id or "",
+                "source_type": item.source_type,
+                "evidence_tier": item.evidence_tier,
+                "species_context": item.species_context,
+                "what_it_supports": what_it_supports,
+            }
+        )
+    return labels
+
+
+def _source_display_label(item: ExternalEvidenceItem) -> str:
+    year = f" ({item.year_or_date})" if item.year_or_date else ""
+    identifier = f" · {item.doi or item.external_id}" if (item.doi or item.external_id) else ""
+    venue = item.journal_or_venue or item.source_name
+    return f"{item.title}{year} · {venue}{identifier}"
+
+
+def _normalize_execution_hypothesis(
+    value: Any,
+    *,
+    fallback: Any,
+    label: str,
+    required: bool = True,
+) -> dict[str, str]:
+    source = value if value not in (None, "", {}) else fallback
+    if isinstance(source, dict):
+        hypothesis = str(source.get("hypothesis") or source.get("idea") or "").strip()
+        rationale = str(
+            source.get("rationale")
+            or source.get("why_it_matters")
+            or source.get("evidence_reason")
+            or source.get("validation_needed")
+            or ""
+        ).strip()
+    else:
+        hypothesis = str(source or "").strip()
+        rationale = ""
+    if not hypothesis and not required:
+        return {}
+    return {"label": label, "hypothesis": hypothesis, "rationale": rationale}
+
+
+def _normalize_mechanistic_model(value: Any, *, output: dict[str, Any]) -> dict[str, Any]:
+    source = value if isinstance(value, dict) else {}
+    steps = _string_list(source.get("steps"))
+    if not steps:
+        steps = [
+            str(item.get("mechanism") or item.get("pathway_or_process") or "").strip()
+            for item in output.get("mechanism_map", [])
+            if isinstance(item, dict)
+        ]
+    if not steps:
+        steps = [
+            str(item.get("leap") or "").strip()
+            for item in output.get("mechanistic_leaps", [])
+            if isinstance(item, dict)
+        ]
+    return {"steps": [step for step in steps if step][:8]}
+
+
+def _normalize_named_text_fields(
+    value: Any,
+    keys: list[str],
+    *,
+    fallback: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    source = value if isinstance(value, dict) else {}
+    fallback = fallback or {}
+    return {
+        key: str(source.get(key) or fallback.get(key) or "").strip()
+        for key in keys
+        if str(source.get(key) or fallback.get(key) or "").strip()
+    }
+
+
+def _rigor_fallback(
+    hypotheses: list[Any],
+    evidence_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    first = hypotheses[0] if hypotheses and isinstance(hypotheses[0], dict) else {}
+    return {
+        "novelty_score": first.get("novelty_score", ""),
+        "feasibility_score": first.get("feasibility_score", ""),
+        "clinical_impact_score": first.get("impact_score", ""),
+        "evidence_strength": first.get("evidence_strength")
+        or (evidence_rows[0].get("evidence_strength") if evidence_rows else ""),
+        "validation_burden": first.get("validation_needed", ""),
+        "main_risk_of_failure": first.get("critic_review", ""),
+        "reviewer_objection": "The evidence may be indirect or insufficient for clinical inference.",
+        "system_response": "Frame this as a validation-oriented research program, not a clinically ready claim.",
+    }
+
+
+def _text_or_fallback(*values: Any) -> str:
+    for value in values:
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
 
 
 def _evidence_context_for_source_ids(

@@ -160,6 +160,73 @@ def test_discovery_output_removes_unreturned_source_claims() -> None:
     assert "Returned diabetes paper" in rendered
 
 
+def test_discovery_execution_brief_validates_sources_and_preserves_execution_fields() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="open_targets",
+        source_name="Open Targets Platform",
+        title="VEGFA diabetic retinopathy target association",
+        external_id="ENSG00000112715:EFO_0003770",
+        year_or_date="2026",
+        journal_or_venue="Open Targets Platform",
+        evidence_tier="mechanism_evidence",
+        species_context="mixed",
+        translation_limitation="Mechanism evidence requires human validation.",
+        retrieved_at=datetime.now(UTC),
+    )
+
+    normalized = _normalize_discovery_output(
+        {
+            "discovery_execution_brief": {
+                "research_thesis": "Ramadan CGM variability may reveal retinal stress.",
+                "dasman_gcc_relevance": "Dasman is positioned to study Ramadan-relevant diabetes care.",
+                "evidence_map": [
+                    {
+                        "claim": "Angiogenic retinal pathways make the idea biologically plausible.",
+                        "supporting_sources": [
+                            "open_targets:ENSG00000112715:EFO_0003770",
+                            "pubmed:fake",
+                        ],
+                        "evidence_strength": "indirect",
+                        "gap": "Mechanism evidence is not clinical proof.",
+                        "how_this_study_fills_the_gap": "A GCC cohort would test clinical association.",
+                    }
+                ],
+                "primary_hypothesis": {
+                    "hypothesis": "Early-Ramadan CGM volatility predicts OCTA change.",
+                    "rationale": "Temporal glucose stress may precede visible progression.",
+                },
+                "mechanistic_model": {
+                    "steps": [
+                        "Ramadan meal timing",
+                        "glucose oscillation",
+                        "retinal capillary instability",
+                    ]
+                },
+                "operational_study_design": {"population": "Adults with type 2 diabetes"},
+                "ai_data_science_plan": {"model_type": "regularized predictive model"},
+                "scientific_rigor_panel": {"reviewer_objection": "Evidence is indirect."},
+                "execution_roadmap": {"pilot_study": "Prospective Ramadan pilot"},
+                "exportable_outputs": ["IRB protocol"],
+            }
+        },
+        prompt="ramadan retina",
+        creativity_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+
+    brief = normalized["discovery_execution_brief"]
+
+    assert brief["research_thesis"].startswith("Ramadan CGM")
+    assert brief["evidence_map"][0]["supporting_source_ids"] == [
+        "open_targets:ENSG00000112715:EFO_0003770"
+    ]
+    assert brief["evidence_map"][0]["supporting_sources"][0]["title"].startswith("VEGFA")
+    assert brief["evidence_map"][0]["evidence_tier"] == "mechanism_evidence"
+    assert brief["mechanistic_model"]["steps"][0] == "Ramadan meal timing"
+    assert normalized["research_thesis"] == brief["research_thesis"]
+
+
 def test_no_external_sources_allow_speculative_reasoning_without_fake_citations() -> None:
     normalized = _normalize_discovery_output(
         {

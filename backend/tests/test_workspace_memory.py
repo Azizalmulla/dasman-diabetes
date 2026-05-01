@@ -243,6 +243,51 @@ def test_discovery_memory_preserves_creative_provenance_fields() -> None:
     assert _open_questions(output)[0]["question"].startswith("Few GCC-specific")
 
 
+def test_discovery_memory_preserves_execution_brief_fields() -> None:
+    output = {
+        "discovery_execution_brief": {
+            "research_thesis": "Ramadan CGM variability may reveal retinal stress.",
+            "evidence_map": [
+                {
+                    "claim": "Returned mechanism evidence supports plausibility.",
+                    "supporting_source_ids": ["open_targets:VEGFA"],
+                    "evidence_strength": "indirect",
+                    "evidence_tier": "mechanism_evidence",
+                    "species_context": "mixed",
+                    "gap": "Not clinical proof.",
+                    "how_this_study_fills_the_gap": "Prospective GCC validation.",
+                }
+            ],
+            "primary_hypothesis": {
+                "label": "Primary Hypothesis",
+                "hypothesis": "Early-Ramadan CGM volatility predicts OCTA change.",
+            },
+            "mechanistic_model": {
+                "steps": ["Ramadan meal timing", "glucose oscillation", "OCTA change"]
+            },
+            "operational_study_design": {"required_dataset": "CGM plus OCTA"},
+            "ai_data_science_plan": {"model_type": "regularized model"},
+            "scientific_rigor_panel": {"reviewer_objection": "Indirect evidence."},
+            "execution_roadmap": {"pilot_study": "Prospective pilot"},
+        }
+    }
+
+    hypotheses = _active_hypotheses(output)
+    evidence = _evidence_map(output)
+    mechanism = _mechanisms(output)[0]
+    strongest = _strongest_direction(output)
+
+    assert hypotheses[0]["hypothesis"] == "Early-Ramadan CGM volatility predicts OCTA change."
+    assert evidence["execution_evidence_map"][0]["claim"].startswith("Returned mechanism")
+    assert mechanism["ordered_steps"] == [
+        "Ramadan meal timing",
+        "glucose oscillation",
+        "OCTA change",
+    ]
+    assert strongest["direction"].startswith("Ramadan CGM variability")
+    assert "Prospective pilot" in _next_steps(output)
+
+
 def test_memory_extracts_experiment_designer_outputs() -> None:
     output = {
         "research_question": "Does nocturnal CGM variability predict UACR progression?",

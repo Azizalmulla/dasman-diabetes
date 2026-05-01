@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { AgentRun } from "@/lib/api";
 
 type JsonMap = Record<string, unknown>;
@@ -19,6 +21,10 @@ export function ResearchBrief({ run }: { run: AgentRun }) {
 
   const brief = briefForRun(run.mode, output);
   if (!brief) return null;
+
+  if (run.mode === "discovery" && record(output.discovery_execution_brief)) {
+    return <DiscoveryExecutionBrief output={output} />;
+  }
 
   return (
     <div className="rounded-3xl border border-border bg-white p-6 shadow-sm">
@@ -54,6 +60,271 @@ export function ResearchBrief({ run }: { run: AgentRun }) {
       ) : null}
     </div>
   );
+}
+
+export function DiscoveryExecutionBrief({ output }: { output: JsonMap }) {
+  const brief = record(output.discovery_execution_brief);
+  const title = text(brief.research_thesis) || "Discovery Execution Brief";
+  const collapsedSections = [
+    {
+      title: "AI / Data Science Plan",
+      content: <FieldGrid value={record(brief.ai_data_science_plan)} />,
+    },
+    {
+      title: "Scientific Rigor Panel",
+      content: <FieldGrid value={record(brief.scientific_rigor_panel)} />,
+    },
+    {
+      title: "Clinical Translation Pathway",
+      content: <FieldGrid value={record(brief.clinical_translation_pathway)} />,
+    },
+    {
+      title: "Execution Roadmap",
+      content: <FieldGrid value={record(brief.execution_roadmap)} />,
+    },
+    {
+      title: "Limitations",
+      content: <PlainList items={list(brief.limitations)} />,
+    },
+    {
+      title: "Exportable Outputs",
+      content: <PlainList items={list(brief.exportable_outputs)} />,
+    },
+  ];
+
+  return (
+    <div className="rounded-3xl border border-border bg-white p-6 shadow-sm">
+      <div className="border-b border-border pb-5">
+        <p className="text-xs font-medium uppercase tracking-[0.18em] text-text-muted">
+          Discovery Execution Brief
+        </p>
+        <h2 className="mt-2 text-2xl font-semibold leading-tight text-text">
+          {shortTitle(title)}
+        </h2>
+      </div>
+
+      <div className="divide-y divide-border">
+        <ExecutionSection title="Executive Research Thesis" defaultOpen>
+          <p className="text-[15px] leading-7 text-text-secondary">{text(brief.research_thesis)}</p>
+        </ExecutionSection>
+
+        <ExecutionSection title="Why This Matters for Dasman and the GCC" defaultOpen>
+          <p className="text-[15px] leading-7 text-text-secondary">
+            {text(brief.dasman_gcc_relevance)}
+          </p>
+        </ExecutionSection>
+
+        <ExecutionSection title="Evidence Map" defaultOpen>
+          <EvidenceMap rows={records(brief.evidence_map)} />
+        </ExecutionSection>
+
+        <ExecutionSection title="Hypotheses" defaultOpen>
+          <div className="space-y-3">
+            {[
+              record(brief.primary_hypothesis),
+              record(brief.secondary_hypothesis),
+              record(brief.intervention_or_modification_hypothesis),
+            ]
+              .filter((item) => text(item.hypothesis))
+              .map((item, index) => (
+                <div className="rounded-2xl border border-border bg-slate-50 p-4" key={index}>
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+                    {text(item.label) || (index === 2 ? "Intervention / Modification Hypothesis" : "Hypothesis")}
+                  </p>
+                  <p className="mt-2 text-[15px] font-medium leading-7 text-text">
+                    {text(item.hypothesis)}
+                  </p>
+                  {text(item.rationale) ? (
+                    <p className="mt-2 text-sm leading-6 text-text-secondary">
+                      {text(item.rationale)}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+          </div>
+        </ExecutionSection>
+
+        <ExecutionSection title="Mechanistic Model" defaultOpen>
+          <MechanisticChain steps={list(record(brief.mechanistic_model).steps)} />
+        </ExecutionSection>
+
+        <ExecutionSection title="Operational Study Design" defaultOpen>
+          <FieldGrid value={record(brief.operational_study_design)} />
+        </ExecutionSection>
+
+        {collapsedSections.map((section) =>
+          <ExecutionSection key={section.title} title={section.title}>
+            {section.content}
+          </ExecutionSection>
+        )}
+      </div>
+
+      <details className="mt-5 rounded-2xl border border-border bg-slate-50 p-4">
+        <summary className="cursor-pointer text-sm font-medium text-text">
+          Sources and Validation Details
+        </summary>
+        <div className="mt-4 space-y-4 text-sm text-text-secondary">
+          <BriefDetailSection section={{ title: "Sources", items: records(output.sources_used).map(sourceDetail) }} />
+          <BriefDetailSection section={{ title: "Tool Warnings", items: list(output.tool_warnings) }} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function ExecutionSection({
+  title,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  if (!defaultOpen) {
+    return (
+      <details className="py-5">
+        <summary className="cursor-pointer text-sm font-semibold uppercase tracking-[0.14em] text-text">
+          {title}
+        </summary>
+        <div className="mt-4">{children}</div>
+      </details>
+    );
+  }
+  return (
+    <section className="py-5">
+      <h3 className="text-sm font-semibold uppercase tracking-[0.14em] text-text">{title}</h3>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function EvidenceMap({ rows }: { rows: JsonMap[] }) {
+  if (!rows.length) {
+    return <p className="text-sm text-text-secondary">No validated evidence map was produced.</p>;
+  }
+  return (
+    <div className="space-y-4">
+      {rows.map((row, index) => (
+        <article className="rounded-2xl border border-border bg-slate-50 p-4" key={index}>
+          <div className="grid gap-4 md:grid-cols-[1.2fr_0.9fr]">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+                Claim
+              </p>
+              <p className="mt-2 text-[15px] font-medium leading-7 text-text">{text(row.claim)}</p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+                Evidence Strength
+              </p>
+              <p className="mt-2 text-sm leading-6 text-text-secondary">
+                {text(row.evidence_strength) || "weak"} · {labelize(text(row.evidence_tier) || "unclassified")}
+                {text(row.species_context) ? ` · ${text(row.species_context)}` : ""}
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            <EvidenceCell title="Supporting Sources">
+              <SourceLabelList sources={records(row.supporting_sources)} />
+            </EvidenceCell>
+            <EvidenceCell title="Gap">
+              {text(row.gap) || "The gap was not specified."}
+            </EvidenceCell>
+            <EvidenceCell title="Study Contribution">
+              {text(row.how_this_study_fills_the_gap) || "The proposed study directly tests this gap."}
+            </EvidenceCell>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function EvidenceCell({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">{title}</p>
+      <div className="mt-2 text-sm leading-6 text-text-secondary">{children}</div>
+    </div>
+  );
+}
+
+function SourceLabelList({ sources }: { sources: JsonMap[] }) {
+  if (!sources.length) return <>No specific validated source was linked.</>;
+  return (
+    <ul className="space-y-2">
+      {sources.map((source, index) => (
+        <li key={index}>
+          <span className="font-medium text-text">{text(source.title) || text(source.label)}</span>
+          <span>
+            {text(source.year_or_date) ? ` (${text(source.year_or_date)})` : ""}
+            {text(source.journal_or_source) ? ` · ${text(source.journal_or_source)}` : ""}
+            {text(source.pmid_doi_nct) ? ` · ${text(source.pmid_doi_nct)}` : ""}
+          </span>
+          {text(source.what_it_supports) ? (
+            <p className="mt-1 text-xs text-text-muted">Supports: {text(source.what_it_supports)}</p>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MechanisticChain({ steps }: { steps: string[] }) {
+  if (!steps.length) {
+    return <p className="text-sm text-text-secondary">No ordered mechanism chain was produced.</p>;
+  }
+  return (
+    <ol className="space-y-2">
+      {steps.map((step, index) => (
+        <li className="flex gap-3 text-[15px] leading-7 text-text-secondary" key={`${step}-${index}`}>
+          <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-slate-50 text-xs font-medium text-text">
+            {index + 1}
+          </span>
+          <span>{step}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function FieldGrid({ value }: { value: JsonMap }) {
+  const fields = Object.entries(value).filter(([, fieldValue]) => text(fieldValue) || list(fieldValue).length);
+  if (!fields.length) {
+    return <p className="text-sm text-text-secondary">No structured details were produced.</p>;
+  }
+  return (
+    <dl className="grid gap-3 md:grid-cols-2">
+      {fields.map(([key, fieldValue]) => (
+        <div className="rounded-2xl border border-border bg-slate-50 p-4" key={key}>
+          <dt className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+            {labelize(key)}
+          </dt>
+          <dd className="mt-2 text-sm leading-6 text-text-secondary">
+            {list(fieldValue).length ? list(fieldValue).join(", ") : text(fieldValue)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PlainList({ items }: { items: string[] }) {
+  if (!items.length) return <p className="text-sm text-text-secondary">None specified.</p>;
+  return (
+    <ul className="space-y-2">
+      {items.map((item, index) => (
+        <li className="text-[15px] leading-7 text-text-secondary" key={`${item}-${index}`}>
+          {item}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function shortTitle(value: string) {
+  return value.length > 180 ? `${value.slice(0, 180).trim()}...` : value;
 }
 
 function BriefSectionView({ section }: { section: BriefSection }) {

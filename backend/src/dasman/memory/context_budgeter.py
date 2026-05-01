@@ -168,6 +168,25 @@ class ContextBudgeter:
                 for item in _as_list(state.get("mechanisms"))[:5]
             ],
             "tiered_evidence": {
+                "execution_evidence_map": [
+                    _compact_mapping(
+                        item,
+                        [
+                            "claim",
+                            "evidence_strength",
+                            "evidence_tier",
+                            "species_context",
+                            "gap",
+                            "how_this_study_fills_the_gap",
+                        ],
+                        360,
+                    )
+                    for item in _as_list(
+                        state.get("evidence_map", {}).get("execution_evidence_map")
+                        if isinstance(state.get("evidence_map"), dict)
+                        else []
+                    )[:4]
+                ],
                 "human_evidence": [
                     _compact_mapping(item, ["source_id", "title", "species_context"], 220)
                     for item in _as_list(
@@ -242,6 +261,26 @@ class ContextBudgeter:
                     else []
                 )[:4]
             ],
+            "discovery_execution_brief": [
+                _compact_mapping(
+                    item,
+                    [
+                        "research_thesis",
+                        "primary_hypothesis",
+                        "mechanistic_model",
+                        "operational_study_design",
+                        "ai_data_science_plan",
+                        "scientific_rigor_panel",
+                        "execution_roadmap",
+                    ],
+                    700,
+                )
+                for item in _as_list(
+                    state.get("artifacts", {}).get("discovery_execution_brief")
+                    if isinstance(state.get("artifacts"), dict)
+                    else []
+                )[:2]
+            ],
             "open_questions": [
                 _compact_mapping(item, ["question", "why_it_matters"], 300)
                 for item in _as_list(state.get("open_questions"))[:5]
@@ -257,6 +296,7 @@ class ContextBudgeter:
             "strongest_direction": compact.get("strongest_direction"),
             "active_hypotheses": compact.get("active_hypotheses", [])[:2],
             "creative_provenance": compact.get("creative_provenance", [])[:2],
+            "discovery_execution_brief": compact.get("discovery_execution_brief", [])[:1],
             "open_questions": compact.get("open_questions", [])[:3],
             "next_steps": compact.get("next_steps", [])[:3],
             "source_ids": compact.get("source_ids", [])[:10],

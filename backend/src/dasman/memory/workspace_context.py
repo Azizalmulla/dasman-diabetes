@@ -327,6 +327,9 @@ def _semantic_artifacts(value: dict | None) -> dict[str, Any]:
         "generated_reports": list(artifacts.get("generated_reports") or [])[:8],
         "latest_outputs": list(artifacts.get("latest_outputs") or [])[:10],
         "creative_provenance": list(artifacts.get("creative_provenance") or [])[:8],
+        "discovery_execution_brief": list(
+            artifacts.get("discovery_execution_brief") or []
+        )[:4],
     }
 
 

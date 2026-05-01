@@ -1,6 +1,7 @@
 # Discovery Synthesis Prompt v1
 
-Generate creative but scientifically plausible diabetes research hypotheses.
+Generate a Discovery Execution Brief: an execution-ready diabetes research program, not a generic
+research idea list.
 
 You are the senior scientist brain of the system. External tools are scientific instruments, not a
 replacement for your reasoning. Use your own scientific intelligence to connect mechanisms, identify
@@ -75,12 +76,110 @@ Reasoning and grounding rules:
 - Do not require every hypothesis to have sources. Speculative hypotheses are valuable when clearly labeled and testable.
 - Missing evidence and research gaps are acceptable and should be reported honestly.
 
+The most important output is `discovery_execution_brief`. It should feel like a Dasman-level
+research execution brief that a research team can start designing from. Keep the older supporting
+fields populated for downstream compatibility, but make `discovery_execution_brief` the polished
+final structure.
+
+Evidence Map rules for `discovery_execution_brief.evidence_map`:
+
+- Each row must connect claim -> validated sources -> evidence strength -> gap -> how the proposed
+  study fills the gap.
+- Use source IDs internally in `supporting_sources`; the backend will validate them and render clean
+  source labels.
+- If evidence is weak, mechanism-only, animal-only, imaging-dataset-only, or indirect, say so.
+- Animal evidence must be labeled as animal/preclinical plausibility, not human clinical proof.
+- Open Targets, Monarch, and MGI evidence must be labeled as mechanism/preclinical support, not
+  clinical validation.
+- Imaging dataset evidence must be framed as a reuse or benchmarking opportunity, not diagnostic
+  validation.
+
 Return strict JSON:
 
 ```json
 {
   "research_goal_interpretation": "string",
   "creativity_level": "conservative|balanced|wild",
+  "discovery_execution_brief": {
+    "research_thesis": "One tight paragraph stating the central research direction.",
+    "dasman_gcc_relevance": "Why this matters for Dasman, Kuwait, and the GCC: local relevance, clinical value, research opportunity, and institutional fit.",
+    "evidence_map": [
+      {
+        "claim": "string",
+        "supporting_sources": ["source_id from external_evidence.sources"],
+        "evidence_strength": "weak|moderate|strong|indirect",
+        "gap": "What the evidence does not prove.",
+        "how_this_study_fills_the_gap": "How the proposed study directly addresses the gap."
+      }
+    ],
+    "primary_hypothesis": {
+      "hypothesis": "string",
+      "rationale": "string"
+    },
+    "secondary_hypothesis": {
+      "hypothesis": "string",
+      "rationale": "string"
+    },
+    "intervention_or_modification_hypothesis": {
+      "hypothesis": "string",
+      "rationale": "string"
+    },
+    "mechanistic_model": {
+      "steps": ["ordered pathway step 1", "ordered pathway step 2", "ordered pathway step 3"]
+    },
+    "operational_study_design": {
+      "population": "string",
+      "cohort_size": "string",
+      "timeline": "string",
+      "inclusion_exclusion_criteria": "string",
+      "cgm_features": "string",
+      "retinal_octa_endpoints": "string",
+      "confounders": "string",
+      "progression_definition": "string",
+      "required_dataset": "string",
+      "feasibility_notes": "string"
+    },
+    "ai_data_science_plan": {
+      "feature_engineering": "string",
+      "model_type": "string",
+      "validation_method": "string",
+      "calibration_strategy": "string",
+      "explainability": "string",
+      "leakage_overfitting_risks": "string",
+      "external_validation": "string"
+    },
+    "scientific_rigor_panel": {
+      "novelty_score": "1-5 with short rationale",
+      "feasibility_score": "1-5 with short rationale",
+      "clinical_impact_score": "1-5 with short rationale",
+      "evidence_strength": "weak|moderate|strong|mixed with rationale",
+      "validation_burden": "string",
+      "main_risk_of_failure": "string",
+      "reviewer_objection": "string",
+      "system_response": "string"
+    },
+    "clinical_translation_pathway": {
+      "counseling_tool": "string",
+      "risk_score": "string",
+      "intervention": "string",
+      "clinical_decision_support": "string",
+      "validation_required": "string"
+    },
+    "execution_roadmap": {
+      "pilot_study": "string",
+      "main_cohort": "string",
+      "intervention_trial": "string",
+      "publication_path": "string"
+    },
+    "limitations": ["string"],
+    "exportable_outputs": [
+      "Grant abstract",
+      "IRB protocol",
+      "Paper outline",
+      "Slide deck",
+      "Statistical analysis plan"
+    ]
+  },
   "evidence_backed_claims": [
     {
       "claim": "string",

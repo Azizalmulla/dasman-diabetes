@@ -117,6 +117,33 @@ async def _get_or_create_state(
 
 
 def _active_hypotheses(output: dict[str, Any]) -> list[dict[str, Any]]:
+    execution = _execution_brief(output)
+    execution_hypotheses = [
+        execution.get("primary_hypothesis"),
+        execution.get("secondary_hypothesis"),
+        execution.get("intervention_or_modification_hypothesis"),
+    ]
+    execution_items = [
+        {
+            "short_title": _text(item.get("label")),
+            "hypothesis": _text(item.get("hypothesis")),
+            "hypothesis_type": "evidence_inspired",
+            "possible_mechanism": _text(
+                " -> ".join(_string_list(execution.get("mechanistic_model", {}).get("steps")))
+            ),
+            "evidence_strength": _text(
+                execution.get("scientific_rigor_panel", {}).get("evidence_strength")
+            ),
+            "next_experiment": _text(
+                execution.get("execution_roadmap", {}).get("pilot_study")
+            ),
+            "validation_needed": _text(
+                execution.get("clinical_translation_pathway", {}).get("validation_required")
+            ),
+        }
+        for item in execution_hypotheses
+        if isinstance(item, dict) and _text(item.get("hypothesis"))
+    ]
     hypotheses = output.get("generated_hypotheses")
     if not isinstance(hypotheses, list):
         hypotheses = output.get("hypotheses")
@@ -194,7 +221,7 @@ def _active_hypotheses(output: dict[str, Any]) -> list[dict[str, Any]]:
                 "unresolved_assumptions": _string_list(item.get("unresolved_assumptions"))[:8],
             }
         )
-    return normalized
+    return _dedupe_dicts(execution_items + normalized, key="hypothesis", limit=12)
 
 
 def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
@@ -218,8 +245,28 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
         for source in source_items
         if isinstance(source, dict) and source.get("source_type") == "open_targets"
     ][:10]
+    execution = _execution_brief(output)
+    execution_evidence_map = [
+        {
+            "claim": _text(item.get("claim")),
+            "supporting_source_ids": _string_list(item.get("supporting_source_ids"))[:8],
+            "supporting_sources": list(item.get("supporting_sources") or [])[:8]
+            if isinstance(item.get("supporting_sources"), list)
+            else [],
+            "evidence_strength": _text(item.get("evidence_strength")),
+            "evidence_tier": _text(item.get("evidence_tier")),
+            "species_context": _text(item.get("species_context")),
+            "gap": _text(item.get("gap")),
+            "how_this_study_fills_the_gap": _text(item.get("how_this_study_fills_the_gap")),
+        }
+        for item in (
+            execution.get("evidence_map") if isinstance(execution.get("evidence_map"), list) else []
+        )[:12]
+        if isinstance(item, dict)
+    ]
     return {
         "evidence_status": resolve_evidence_status(output=output),
+        "execution_evidence_map": execution_evidence_map,
         "supporting_claims": [
             {
                 "claim": _text(claim.get("claim")),
@@ -285,6 +332,20 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
 
 def _mechanisms(output: dict[str, Any]) -> list[dict[str, Any]]:
     mechanisms: list[dict[str, Any]] = []
+    execution = _execution_brief(output)
+    mechanistic_model = execution.get("mechanistic_model")
+    if isinstance(mechanistic_model, dict):
+        steps = _string_list(mechanistic_model.get("steps"))
+        if steps:
+            mechanisms.append(
+                {
+                    "source": "discovery_execution_brief",
+                    "mechanism": " -> ".join(steps),
+                    "ordered_steps": steps[:8],
+                    "pathway_or_process": "mechanistic_model",
+                    "evidence_tier": "mechanism_evidence",
+                }
+            )
     mechanism_map = output.get("mechanism_map")
     for item in mechanism_map if isinstance(mechanism_map, list) else []:
         if not isinstance(item, dict):
@@ -346,6 +407,7 @@ def _mechanisms(output: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
+    execution = _execution_brief(output)
     return {
         "generated_reports": [
             {
@@ -364,10 +426,44 @@ def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
             }
         ],
         "creative_provenance": _creative_provenance(agent_run, output),
+        "discovery_execution_brief": [
+            {
+                "agent_run_id": str(agent_run.id),
+                "research_thesis": _text(execution.get("research_thesis")),
+                "evidence_map": list(execution.get("evidence_map") or [])[:8]
+                if isinstance(execution.get("evidence_map"), list)
+                else [],
+                "primary_hypothesis": execution.get("primary_hypothesis") or {},
+                "mechanistic_model": execution.get("mechanistic_model") or {},
+                "operational_study_design": execution.get("operational_study_design") or {},
+                "ai_data_science_plan": execution.get("ai_data_science_plan") or {},
+                "scientific_rigor_panel": execution.get("scientific_rigor_panel") or {},
+                "execution_roadmap": execution.get("execution_roadmap") or {},
+            }
+        ]
+        if execution
+        else [],
     }
 
 
 def _strongest_direction(output: dict[str, Any]) -> dict[str, Any]:
+    execution = _execution_brief(output)
+    if execution:
+        return {
+            "direction": _text(execution.get("research_thesis")),
+            "why_this_direction_wins": _text(execution.get("dasman_gcc_relevance")),
+            "recommended_first_study": _text(
+                execution.get("execution_roadmap", {}).get("pilot_study")
+                or execution.get("operational_study_design", {}).get("feasibility_notes")
+            ),
+            "minimum_dataset_needed": _text(
+                execution.get("operational_study_design", {}).get("required_dataset")
+            ),
+            "possible_publication_angle": _text(
+                execution.get("execution_roadmap", {}).get("publication_path")
+            ),
+            "scientific_rigor_panel": execution.get("scientific_rigor_panel") or {},
+        }
     program = output.get("research_program")
     if isinstance(program, dict):
         strongest = {
@@ -458,6 +554,13 @@ def _open_questions(output: dict[str, Any]) -> list[dict[str, str]]:
 def _next_steps(output: dict[str, Any]) -> list[str]:
     program = output.get("research_program")
     steps: list[str] = []
+    execution = _execution_brief(output)
+    roadmap = execution.get("execution_roadmap") if execution else {}
+    if execution and isinstance(roadmap, dict):
+        steps.extend(
+            _text(roadmap.get(key))
+            for key in ["pilot_study", "main_cohort", "intervention_trial", "publication_path"]
+        )
     if isinstance(program, dict):
         steps.extend(_string_list(program.get("next_3_steps")))
         first_study = _text(program.get("recommended_first_study"))
@@ -493,8 +596,11 @@ def _next_steps(output: dict[str, Any]) -> list[str]:
 def _current_goal(
     output: dict[str, Any], resolved_prompt: str, original_user_prompt: str
 ) -> str:
+    execution = _execution_brief(output)
     return _text(
-        output.get("research_goal_interpretation")
+        execution.get("research_thesis")
+        or output.get("research_thesis")
+        or output.get("research_goal_interpretation")
         or output.get("idea_interpretation")
         or output.get("question_interpretation")
         or output.get("research_question")
@@ -505,6 +611,32 @@ def _current_goal(
         or resolved_prompt
         or original_user_prompt
     )
+
+
+def _execution_brief(output: dict[str, Any]) -> dict[str, Any]:
+    value = output.get("discovery_execution_brief")
+    if isinstance(value, dict):
+        return value
+    if not output.get("research_thesis"):
+        return {}
+    keys = {
+        "research_thesis",
+        "dasman_gcc_relevance",
+        "evidence_map",
+        "primary_hypothesis",
+        "secondary_hypothesis",
+        "intervention_or_modification_hypothesis",
+        "mechanistic_model",
+        "operational_study_design",
+        "ai_data_science_plan",
+        "scientific_rigor_panel",
+        "clinical_translation_pathway",
+        "execution_roadmap",
+        "limitations",
+        "exportable_outputs",
+    }
+    brief = {key: output.get(key) for key in keys if output.get(key) not in (None, "", [], {})}
+    return brief
 
 
 def _state_snapshot(state: WorkspaceResearchState) -> dict[str, Any]:
@@ -585,6 +717,12 @@ def _merge_evidence_map(previous: Any, current: dict[str, Any]) -> dict[str, Any
     previous_map = previous if isinstance(previous, dict) else {}
     return {
         "evidence_status": current.get("evidence_status") or previous_map.get("evidence_status"),
+        "execution_evidence_map": _dedupe_dicts(
+            list(current.get("execution_evidence_map") or [])
+            + list(previous_map.get("execution_evidence_map") or []),
+            key="claim",
+            limit=16,
+        ),
         "supporting_claims": _dedupe_dicts(
             list(current.get("supporting_claims") or [])
             + list(previous_map.get("supporting_claims") or []),
@@ -679,6 +817,12 @@ def _merge_artifacts(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
             key="provenance_key",
             limit=16,
         ),
+        "discovery_execution_brief": _dedupe_dicts(
+            list(current.get("discovery_execution_brief") or [])
+            + list(previous_map.get("discovery_execution_brief") or []),
+            key="agent_run_id",
+            limit=8,
+        ),
     }
     return merged
 
@@ -731,7 +875,9 @@ def _creative_provenance(agent_run: AgentRun, output: dict[str, Any]) -> list[di
 
 def _artifact_summary(output: dict[str, Any]) -> str:
     return _text(
-        output.get("overall_summary")
+        _execution_brief(output).get("research_thesis")
+        or output.get("research_thesis")
+        or output.get("overall_summary")
         or output.get("executive_summary")
         or output.get("document_summary")
         or output.get("dataset_overview")

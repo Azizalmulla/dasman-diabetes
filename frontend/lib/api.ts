@@ -86,9 +86,7 @@ export type AgentRun = {
   steps: AgentStep[];
 };
 
-export type EvidenceSource = {
-  source_id: string;
-  source_type:
+export type SourceType =
     | "pubmed"
     | "semantic_scholar"
     | "clinical_trials"
@@ -98,6 +96,20 @@ export type EvidenceSource = {
     | "imaging_dataset_registry"
     | "bioimage_archive"
     | "idr";
+
+export type EvidenceTier =
+    | "human_evidence"
+    | "animal_model_evidence"
+    | "in_vitro_cell_evidence"
+    | "mechanism_evidence"
+    | "imaging_dataset_evidence"
+    | "speculative_testable_hypothesis";
+
+export type SpeciesContext = "human" | "mouse" | "rat" | "cell" | "mixed" | "unknown";
+
+export type EvidenceSource = {
+  source_id: string;
+  source_type: SourceType;
   source_name: string;
   title: string;
   abstract_or_summary: string | null;
@@ -111,14 +123,8 @@ export type EvidenceSource = {
   conditions: string[];
   interventions: string[];
   relevance_reason: string | null;
-  evidence_tier:
-    | "human_evidence"
-    | "animal_model_evidence"
-    | "in_vitro_cell_evidence"
-    | "mechanism_evidence"
-    | "imaging_dataset_evidence"
-    | "speculative_testable_hypothesis";
-  species_context: "human" | "mouse" | "rat" | "cell" | "mixed" | "unknown";
+  evidence_tier: EvidenceTier;
+  species_context: SpeciesContext;
   translation_limitation: string | null;
   imaging_source_type:
     | "retinal_dataset"
@@ -191,8 +197,66 @@ export type ResearchProgram = {
   next_3_steps: string[];
 };
 
+export type DiscoveryExecutionEvidenceSource = {
+  source_id: string;
+  label: string;
+  title: string;
+  year_or_date: string;
+  journal_or_source: string;
+  pmid_doi_nct: string;
+  source_type: SourceType;
+  evidence_tier: EvidenceTier;
+  species_context: SpeciesContext;
+  what_it_supports: string;
+};
+
+export type DiscoveryExecutionBrief = {
+  research_thesis: string;
+  dasman_gcc_relevance: string;
+  evidence_map: Array<{
+    claim: string;
+    supporting_source_ids: string[];
+    supporting_sources: DiscoveryExecutionEvidenceSource[];
+    evidence_strength: string;
+    evidence_tier: EvidenceTier | "speculative_testable_hypothesis";
+    species_context: SpeciesContext;
+    gap: string;
+    how_this_study_fills_the_gap: string;
+  }>;
+  primary_hypothesis: { label: string; hypothesis: string; rationale: string };
+  secondary_hypothesis?: { label: string; hypothesis: string; rationale: string };
+  intervention_or_modification_hypothesis?: {
+    label: string;
+    hypothesis: string;
+    rationale: string;
+  };
+  mechanistic_model: { steps: string[] };
+  operational_study_design: Record<string, string>;
+  ai_data_science_plan: Record<string, string>;
+  scientific_rigor_panel: Record<string, string>;
+  clinical_translation_pathway: Record<string, string>;
+  execution_roadmap: Record<string, string>;
+  limitations: string[];
+  exportable_outputs: string[];
+};
+
 export type DiscoveryFinalOutput = {
   evidence_status: string;
+  discovery_execution_brief?: DiscoveryExecutionBrief;
+  research_thesis?: string;
+  dasman_gcc_relevance?: string;
+  evidence_map?: DiscoveryExecutionBrief["evidence_map"];
+  primary_hypothesis?: DiscoveryExecutionBrief["primary_hypothesis"];
+  secondary_hypothesis?: DiscoveryExecutionBrief["secondary_hypothesis"];
+  intervention_or_modification_hypothesis?: DiscoveryExecutionBrief["intervention_or_modification_hypothesis"];
+  mechanistic_model?: DiscoveryExecutionBrief["mechanistic_model"];
+  operational_study_design?: Record<string, string>;
+  ai_data_science_plan?: Record<string, string>;
+  scientific_rigor_panel?: Record<string, string>;
+  clinical_translation_pathway?: Record<string, string>;
+  execution_roadmap?: Record<string, string>;
+  limitations?: string[];
+  exportable_outputs?: string[];
   evidence_backed_claims: EvidenceBackedClaim[];
   ai_generated_reasoning: AiGeneratedReasoning[];
   generated_hypotheses: GeneratedHypothesis[];
