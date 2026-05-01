@@ -8,6 +8,7 @@ import { useShell } from "@/components/shell";
 import {
   AgentRun,
   ChatAttachment,
+  ChatThread,
   DatasetRecord,
   ImageRecord,
   IntentClassifyResponse,
@@ -75,6 +76,9 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     activeTool,
     setActiveTool,
     setLatestRun,
+    currentChatThreadId,
+    setCurrentChatThreadId,
+    setChatThreads,
     nextAttachments,
     setNextAttachments,
     setStreamEvents,
@@ -90,6 +94,21 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const [runError, setRunError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const ensureCurrentThread = useCallback(
+    async (token: string) => {
+      if (currentChatThreadId) return currentChatThreadId;
+      const response = await apiRequest<{ threads: ChatThread[] }>(
+        `/api/workspaces/${workspaceId}/chat-threads`,
+        { token },
+      );
+      setChatThreads(response.threads);
+      const latestThreadId = response.threads[0]?.id ?? null;
+      setCurrentChatThreadId(latestThreadId);
+      return latestThreadId;
+    },
+    [currentChatThreadId, setChatThreads, setCurrentChatThreadId, workspaceId],
+  );
 
   const loadAgentRunsForMessages = useCallback(async (loadedMessages: Message[], token: string) => {
     const runIds = Array.from(
@@ -123,8 +142,13 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       return;
     }
     try {
+      const threadId = await ensureCurrentThread(token);
+      if (!threadId) {
+        setMessages([]);
+        return;
+      }
       const response = await apiRequest<{ messages: Message[] }>(
-        `/api/workspaces/${workspaceId}/messages`,
+        `/api/workspaces/${workspaceId}/messages?chat_thread_id=${threadId}`,
         { token },
       );
       setMessages(response.messages);
@@ -137,19 +161,63 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       }
       setLoadError(err instanceof Error ? err.message : "Could not load messages");
     }
-  }, [loadAgentRunsForMessages, router, workspaceId]);
+  }, [ensureCurrentThread, loadAgentRunsForMessages, router, workspaceId]);
+
+  const refreshThreads = useCallback(
+    async (token: string) => {
+      const response = await apiRequest<{ threads: ChatThread[] }>(
+        `/api/workspaces/${workspaceId}/chat-threads`,
+        { token },
+      );
+      setChatThreads(response.threads);
+    },
+    [setChatThreads, workspaceId],
+  );
 
   useEffect(() => {
-    const stored = loadLocalTurns(workspaceId);
-    if (stored.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setLocalTurns(stored);
-    }
-  }, [workspaceId]);
+    if (!currentChatThreadId) return;
+    const stored = loadLocalTurns(workspaceId, currentChatThreadId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLocalTurns(stored);
+  }, [currentChatThreadId, workspaceId]);
 
   useEffect(() => {
-    saveLocalTurns(workspaceId, localTurns);
-  }, [localTurns, workspaceId]);
+    if (!currentChatThreadId) return;
+    saveLocalTurns(workspaceId, currentChatThreadId, localTurns);
+  }, [currentChatThreadId, localTurns, workspaceId]);
+
+  useEffect(() => {
+    const handleNewChat = (event: Event) => {
+      const threadId = (event as CustomEvent<{ chatThreadId?: string }>).detail?.chatThreadId;
+      if (!threadId) return;
+      setCurrentChatThreadId(threadId);
+      setMessages([]);
+      setAgentRunsById({});
+      setLocalTurns([]);
+      setLoadError(null);
+      window.localStorage.removeItem(localTurnsStorageKey(workspaceId, threadId));
+    };
+    const handleSelectChat = (event: Event) => {
+      const threadId = (event as CustomEvent<{ chatThreadId?: string }>).detail?.chatThreadId;
+      if (!threadId) return;
+      setCurrentChatThreadId(threadId);
+      setMessages(null);
+      setAgentRunsById({});
+      setLocalTurns([]);
+    };
+    window.addEventListener("dasman:new-research-chat", handleNewChat);
+    window.addEventListener("dasman:select-research-chat", handleSelectChat);
+    return () => {
+      window.removeEventListener("dasman:new-research-chat", handleNewChat);
+      window.removeEventListener("dasman:select-research-chat", handleSelectChat);
+    };
+  }, [setCurrentChatThreadId, workspaceId]);
+
+  useEffect(() => {
+    if (!currentChatThreadId) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadMessages();
+  }, [currentChatThreadId, loadMessages]);
 
   useEffect(() => {
     // Initial fetch on mount — calling setState from the resolved promise is the intended pattern.
@@ -184,11 +252,15 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     setRightPanelTab("activity");
 
     try {
-      const routing = await routeIntent({ prompt, token });
+      const threadId = await ensureCurrentThread(token);
+      if (!threadId) {
+        throw new Error("Could not start a chat thread.");
+      }
+      const routing = await routeIntent({ prompt, token, threadId });
       if (!routing.suggested_run) {
         if (routing.intent === "conversational_answer") {
           setPendingAssistantLabel("Answering…");
-          await runConversationalAnswer({ prompt, token });
+          await runConversationalAnswer({ prompt, token, threadId });
           setNextAttachments([]);
           return;
         }
@@ -208,7 +280,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
 
       const label = MODE_LABEL[routing.suggested_run.mode] ?? "workflow";
       setPendingAssistantLabel(`Running ${label}…`);
-      await runAgentWorkflow({ token, suggestedRun: routing.suggested_run });
+      await runAgentWorkflow({ token, suggestedRun: routing.suggested_run, threadId });
       setNextAttachments([]);
     } catch (err) {
       setRunError(
@@ -222,7 +294,15 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     }
   }
 
-  async function routeIntent({ prompt, token }: { prompt: string; token: string }) {
+  async function routeIntent({
+    prompt,
+    token,
+    threadId,
+  }: {
+    prompt: string;
+    token: string;
+    threadId: string;
+  }) {
     const attached = attachmentPayload(nextAttachments);
     if (activeTool !== "auto") {
       const mode = TOOL_TO_MODE[activeTool];
@@ -231,6 +311,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
         token,
         body: JSON.stringify({
           workspace_id: workspaceId,
+          chat_thread_id: threadId,
           prompt,
           forced_tool: mode,
           attached,
@@ -240,7 +321,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
       method: "POST",
       token,
-      body: JSON.stringify({ workspace_id: workspaceId, prompt, attached }),
+      body: JSON.stringify({ workspace_id: workspaceId, chat_thread_id: threadId, prompt, attached }),
     });
   }
 
@@ -277,7 +358,15 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     }
   }
 
-  async function runConversationalAnswer({ prompt, token }: { prompt: string; token: string }) {
+  async function runConversationalAnswer({
+    prompt,
+    token,
+    threadId,
+  }: {
+    prompt: string;
+    token: string;
+    threadId: string;
+  }) {
     await apiRequest<{ message: Message }>(
       `/api/workspaces/${workspaceId}/conversation/answer`,
       {
@@ -286,22 +375,27 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
         body: JSON.stringify({
           prompt,
           attached: attachmentPayload(nextAttachments),
+          chat_thread_id: threadId,
         }),
       },
     );
+    await refreshThreads(token);
     await loadMessages();
   }
 
   async function runAgentWorkflow({
     token,
     suggestedRun,
+    threadId,
   }: {
     token: string;
     suggestedRun: IntentClassifyResponse["suggested_run"];
+    threadId: string;
   }) {
     if (!suggestedRun) return;
     const asyncSuggestedRun = {
       ...suggestedRun,
+      chat_thread_id: threadId,
       options: {
         ...(suggestedRun.options ?? {}),
         async_execution: true,
@@ -316,6 +410,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       },
     );
     setLatestRun(response.agent_run);
+    await refreshThreads(token);
     await loadMessages();
 
     await streamAgentRun(response.agent_run.id, token, (eventName, data) => {
@@ -329,6 +424,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       { token },
     );
     setLatestRun(finalResponse.agent_run);
+    await refreshThreads(token);
     await loadMessages();
 
     if (finalResponse.agent_run.status === "failed") {
@@ -500,16 +596,18 @@ function isSupportedModelFile(file: File) {
   );
 }
 
-function localTurnsStorageKey(workspaceId: string) {
-  return `${LOCAL_TURNS_STORAGE_PREFIX}${workspaceId}`;
+function localTurnsStorageKey(workspaceId: string, chatThreadId: string) {
+  return `${LOCAL_TURNS_STORAGE_PREFIX}${workspaceId}.${chatThreadId}`;
 }
 
-function loadLocalTurns(workspaceId: string): LocalTurn[] {
+function loadLocalTurns(workspaceId: string, chatThreadId: string): LocalTurn[] {
   if (typeof window === "undefined") {
     return [];
   }
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(localTurnsStorageKey(workspaceId)) ?? "[]");
+    const parsed = JSON.parse(
+      window.localStorage.getItem(localTurnsStorageKey(workspaceId, chatThreadId)) ?? "[]",
+    );
     if (!Array.isArray(parsed)) {
       return [];
     }
@@ -519,11 +617,11 @@ function loadLocalTurns(workspaceId: string): LocalTurn[] {
   }
 }
 
-function saveLocalTurns(workspaceId: string, turns: LocalTurn[]) {
+function saveLocalTurns(workspaceId: string, chatThreadId: string, turns: LocalTurn[]) {
   if (typeof window === "undefined") {
     return;
   }
-  const key = localTurnsStorageKey(workspaceId);
+  const key = localTurnsStorageKey(workspaceId, chatThreadId);
   if (!turns.length) {
     window.localStorage.removeItem(key);
     return;

@@ -35,7 +35,18 @@ export type Message = {
   role: "user" | "assistant" | "system" | "agent" | "tool";
   content_md: string;
   agent_run_id: string | null;
+  chat_thread_id: string | null;
   created_at: string;
+};
+
+export type ChatThread = {
+  id: string;
+  workspace_id: string;
+  created_by_user_id: string | null;
+  title: string;
+  status: "active" | "archived";
+  created_at: string;
+  updated_at: string;
 };
 
 export type ToolCall = {
@@ -71,6 +82,7 @@ export type AgentRun = {
   id: string;
   workspace_id: string;
   started_by: string | null;
+  chat_thread_id: string | null;
   mode: string;
   creativity_level: string;
   input_json: Record<string, unknown>;
@@ -648,6 +660,7 @@ export type IntentRunRequest = {
   creativity_level: string;
   prompt: string;
   options: Record<string, unknown>;
+  chat_thread_id?: string | null;
 };
 
 export type IntentClassifyResponse = {

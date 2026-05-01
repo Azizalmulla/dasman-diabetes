@@ -10,6 +10,7 @@ class MessageCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content_md: str = Field(min_length=1, max_length=20000)
+    chat_thread_id: UUID | None = None
 
 
 class MessageOut(BaseModel):
@@ -19,6 +20,7 @@ class MessageOut(BaseModel):
     role: str
     content_md: str
     agent_run_id: UUID | None
+    chat_thread_id: UUID | None
     created_at: datetime
 
 

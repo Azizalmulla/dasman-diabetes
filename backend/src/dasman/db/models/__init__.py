@@ -2,6 +2,7 @@ from dasman.db.models.agent import AgentRun, AgentStep, PromptVersion, ToolCall
 from dasman.db.models.audit import AuditLog
 from dasman.db.models.content import (
     AnalysisJob,
+    ChatThread,
     Dataset,
     File,
     Hypothesis,
@@ -29,6 +30,7 @@ __all__ = [
     "AnalysisJob",
     "ApiKey",
     "AuditLog",
+    "ChatThread",
     "Dataset",
     "File",
     "Hypothesis",

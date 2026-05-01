@@ -11,6 +11,7 @@ from dasman.api.routers.files import router as files_router
 from dasman.api.routers.images import router as images_router
 from dasman.api.routers.intent import router as intent_router
 from dasman.api.routers.messages import router as messages_router
+from dasman.api.routers.messages import threads_router
 from dasman.api.routers.workspaces import router as workspaces_router
 from dasman.config import Settings, get_settings
 from dasman.core.logging import configure_logging, request_id_logging_middleware
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix="/api")
     app.include_router(workspaces_router, prefix="/api")
     app.include_router(messages_router, prefix="/api")
+    app.include_router(threads_router, prefix="/api")
     app.include_router(agent_runs_router, prefix="/api")
     app.include_router(conversation_router, prefix="/api")
     app.include_router(intent_router, prefix="/api")

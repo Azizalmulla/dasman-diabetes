@@ -43,6 +43,11 @@ class MessageRole(StrEnum):
     TOOL = "tool"
 
 
+class ChatThreadStatus(StrEnum):
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
 class FileKind(StrEnum):
     RESEARCH_FILE = "research_file"
     DATASET = "dataset"

@@ -32,6 +32,12 @@ class AgentRun(UUIDPrimaryKeyMixin, Base):
         nullable=True,
         index=True,
     )
+    chat_thread_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_threads.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     mode: Mapped[AgentRunMode] = mapped_column(
         Enum(AgentRunMode, values_callable=enum_values, native_enum=False),
         nullable=False,

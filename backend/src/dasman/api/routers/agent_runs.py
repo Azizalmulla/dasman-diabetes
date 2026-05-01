@@ -32,6 +32,7 @@ from dasman.agents.orchestrator import (
     render_pdf_markdown,
     render_report_markdown,
 )
+from dasman.chat_threads import resolve_thread, touch_thread_with_prompt
 from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace, ensure_can_read_workspace
@@ -152,6 +153,7 @@ async def _agent_run_out(db: AsyncSession, agent_run: AgentRun) -> AgentRunOut:
         id=agent_run.id,
         workspace_id=agent_run.workspace_id,
         started_by=agent_run.started_by,
+        chat_thread_id=agent_run.chat_thread_id,
         mode=agent_run.mode.value,
         creativity_level=agent_run.creativity_level.value,
         input_json=agent_run.input_json,
@@ -310,11 +312,18 @@ async def create_agent_run(
     model_profile = _model_profile_for_mode(payload.mode)
     notice = _notice_for_mode(payload.mode)
     async_requested = _async_requested(payload)
+    thread = await resolve_thread(
+        db,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        chat_thread_id=payload.chat_thread_id,
+    )
 
     now = datetime.now(UTC)
     agent_run = AgentRun(
         workspace_id=workspace_id,
         started_by=current_user.id,
+        chat_thread_id=thread.id,
         mode=payload.mode,
         creativity_level=payload.creativity_level,
         input_json={
@@ -348,12 +357,14 @@ async def create_agent_run(
     user_message = Message(
         workspace_id=workspace_id,
         author_id=current_user.id,
+        chat_thread_id=thread.id,
         role=MessageRole.USER,
         content_md=original_user_prompt.strip(),
         agent_run_id=agent_run.id,
     )
     db.add(user_message)
     await db.flush()
+    await touch_thread_with_prompt(db, thread=thread, prompt=original_user_prompt)
 
     await write_audit_log(
         db,
@@ -499,6 +510,7 @@ async def create_agent_run(
             source_content = await _report_source_content_for_payload(
                 db,
                 workspace_id=workspace_id,
+                chat_thread_id=agent_run.chat_thread_id,
                 payload=payload,
             )
             final_output = await orchestrator.run(
@@ -575,6 +587,7 @@ async def create_agent_run(
         assistant_message = Message(
             workspace_id=workspace_id,
             author_id=None,
+            chat_thread_id=agent_run.chat_thread_id,
             role=MessageRole.ASSISTANT,
             content_md=content_md,
             agent_run_id=agent_run.id,
@@ -765,6 +778,7 @@ async def _execute_agent_run_background(
             source_content = await _report_source_content_for_payload(
                 db,
                 workspace_id=workspace.id,
+                chat_thread_id=agent_run.chat_thread_id,
                 payload=payload,
             )
             final_output = await orchestrator.run(
@@ -841,6 +855,7 @@ async def _execute_agent_run_background(
         assistant_message = Message(
             workspace_id=workspace.id,
             author_id=None,
+            chat_thread_id=agent_run.chat_thread_id,
             role=MessageRole.ASSISTANT,
             content_md=content_md,
             agent_run_id=agent_run.id,
@@ -1176,21 +1191,20 @@ async def _report_source_content_for_payload(
     db: AsyncSession,
     *,
     workspace_id: UUID,
+    chat_thread_id: UUID | None,
     payload: AgentRunCreateRequest,
 ) -> str:
     prompt = payload.prompt.strip()
     if not _use_workspace_outputs(payload):
         return prompt
 
-    result = await db.execute(
-        select(Message)
-        .where(
-            Message.workspace_id == workspace_id,
-            Message.role == MessageRole.ASSISTANT,
-        )
-        .order_by(Message.created_at.desc())
-        .limit(6)
+    query = select(Message).where(
+        Message.workspace_id == workspace_id,
+        Message.role == MessageRole.ASSISTANT,
     )
+    if chat_thread_id:
+        query = query.where(Message.chat_thread_id == chat_thread_id)
+    result = await db.execute(query.order_by(Message.created_at.desc()).limit(6))
     messages = list(result.scalars())
     workspace_outputs = "\n\n---\n\n".join(
         message.content_md[:4000] for message in reversed(messages)

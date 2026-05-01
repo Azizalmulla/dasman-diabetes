@@ -10,7 +10,7 @@ import {
   type SetStateAction,
 } from "react";
 
-import type { AgentRun } from "@/lib/api";
+import type { AgentRun, ChatThread } from "@/lib/api";
 import type { ChatAttachment } from "@/lib/api";
 
 import type { ToolId } from "./tools";
@@ -27,6 +27,10 @@ export type ShellContextValue = {
   setStreamEvents: Dispatch<SetStateAction<string[]>>;
   nextAttachments: ChatAttachment[];
   setNextAttachments: Dispatch<SetStateAction<ChatAttachment[]>>;
+  currentChatThreadId: string | null;
+  setCurrentChatThreadId: Dispatch<SetStateAction<string | null>>;
+  chatThreads: ChatThread[];
+  setChatThreads: Dispatch<SetStateAction<ChatThread[]>>;
   rightPanelTab: RightPanelTabId;
   setRightPanelTab: Dispatch<SetStateAction<RightPanelTabId>>;
 };
@@ -38,6 +42,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [latestRun, setLatestRun] = useState<AgentRun | null>(null);
   const [streamEvents, setStreamEvents] = useState<string[]>([]);
   const [nextAttachments, setNextAttachments] = useState<ChatAttachment[]>([]);
+  const [currentChatThreadId, setCurrentChatThreadId] = useState<string | null>(null);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTabId>("brain");
 
   const value = useMemo<ShellContextValue>(
@@ -50,10 +56,22 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setStreamEvents,
       nextAttachments,
       setNextAttachments,
+      currentChatThreadId,
+      setCurrentChatThreadId,
+      chatThreads,
+      setChatThreads,
       rightPanelTab,
       setRightPanelTab,
     }),
-    [activeTool, latestRun, streamEvents, nextAttachments, rightPanelTab],
+    [
+      activeTool,
+      latestRun,
+      streamEvents,
+      nextAttachments,
+      currentChatThreadId,
+      chatThreads,
+      rightPanelTab,
+    ],
   );
 
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;

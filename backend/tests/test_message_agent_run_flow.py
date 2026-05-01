@@ -16,7 +16,7 @@ from dasman.db import models  # noqa: F401
 from dasman.db.base import Base
 from dasman.db.models.audit import AuditLog
 from dasman.db.models.agent import AgentStep, ToolCall
-from dasman.db.models.content import Dataset, File, Message, Report
+from dasman.db.models.content import ChatThread, Dataset, File, Message, Report
 from dasman.db.models.enums import DatasetStatus, FileKind, MessageRole, WorkspaceMemberRole
 from dasman.db.models.user import Role, User, UserRole
 from dasman.db.models.workspace import WorkspaceMember
@@ -551,6 +551,83 @@ async def test_authorized_user_can_create_and_read_messages(client: AsyncClient)
     assert created.status_code == 200
     assert listed.status_code == 200
     assert listed.json()["messages"][0]["content_md"] == "hello workspace"
+
+
+@pytest.mark.asyncio
+async def test_workspace_chat_threads_isolate_visible_chat_and_link_runs(
+    client: AsyncClient,
+    sessionmaker_fixture: async_sessionmaker,
+) -> None:
+    admin = await register_user(client, email="threads@example.com")
+    workspace = await create_workspace(client, admin, name="Threads")
+
+    thread_a_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/chat-threads",
+        headers=auth_headers(admin),
+        json={},
+    )
+    thread_b_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/chat-threads",
+        headers=auth_headers(admin),
+        json={},
+    )
+    assert thread_a_response.status_code == 200
+    assert thread_b_response.status_code == 200
+    thread_a = thread_a_response.json()["thread"]
+    thread_b = thread_b_response.json()["thread"]
+
+    message_a = await client.post(
+        f"/api/workspaces/{workspace['id']}/messages",
+        headers=auth_headers(admin),
+        json={"content_md": "Ramadan CGM retinopathy", "chat_thread_id": thread_a["id"]},
+    )
+    message_b = await client.post(
+        f"/api/workspaces/{workspace['id']}/messages",
+        headers=auth_headers(admin),
+        json={"content_md": "Kidney biomarkers", "chat_thread_id": thread_b["id"]},
+    )
+    assert message_a.status_code == 200
+    assert message_b.status_code == 200
+
+    listed_a = await client.get(
+        f"/api/workspaces/{workspace['id']}/messages?chat_thread_id={thread_a['id']}",
+        headers=auth_headers(admin),
+    )
+    listed_b = await client.get(
+        f"/api/workspaces/{workspace['id']}/messages?chat_thread_id={thread_b['id']}",
+        headers=auth_headers(admin),
+    )
+    assert [message["content_md"] for message in listed_a.json()["messages"]] == [
+        "Ramadan CGM retinopathy"
+    ]
+    assert [message["content_md"] for message in listed_b.json()["messages"]] == [
+        "Kidney biomarkers"
+    ]
+
+    run_response = await client.post(
+        f"/api/workspaces/{workspace['id']}/agent-runs",
+        headers=auth_headers(admin),
+        json={
+            "mode": "literature",
+            "prompt": "Review this thread topic",
+            "chat_thread_id": thread_b["id"],
+            "options": {"focus_area": "broad_overview"},
+        },
+    )
+    assert run_response.status_code == 200, run_response.text
+    assert run_response.json()["agent_run"]["chat_thread_id"] == thread_b["id"]
+
+    async with sessionmaker_fixture() as session:
+        threads = (
+            await session.execute(
+                select(ChatThread)
+                .where(ChatThread.workspace_id == UUID(workspace["id"]))
+                .order_by(ChatThread.updated_at.desc())
+            )
+        ).scalars()
+        titles = [thread.title for thread in threads]
+        assert "Ramadan CGM retinopathy" in titles
+        assert "Kidney biomarkers" in titles
 
 
 @pytest.mark.asyncio

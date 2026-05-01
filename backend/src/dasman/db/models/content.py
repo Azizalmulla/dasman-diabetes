@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from dasman.db.base import Base
 from dasman.db.models.enums import (
+    ChatThreadStatus,
     DatasetStatus,
     FileKind,
     HypothesisStatus,
@@ -21,9 +22,47 @@ from dasman.db.models.enums import (
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 
+class ChatThread(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "chat_threads"
+    __table_args__ = (
+        Index("ix_chat_threads_workspace_updated", "workspace_id", "updated_at"),
+        Index("ix_chat_threads_workspace_status", "workspace_id", "status"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="Untitled research chat"
+    )
+    status: Mapped[ChatThreadStatus] = mapped_column(
+        Enum(ChatThreadStatus, values_callable=enum_values, native_enum=False),
+        nullable=False,
+        default=ChatThreadStatus.ACTIVE,
+        server_default=ChatThreadStatus.ACTIVE.value,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
 class Message(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "messages"
-    __table_args__ = (Index("ix_messages_workspace_created", "workspace_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_messages_workspace_created", "workspace_id", "created_at"),
+        Index("ix_messages_thread_created", "chat_thread_id", "created_at"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -34,6 +73,12 @@ class Message(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     author_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    chat_thread_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_threads.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

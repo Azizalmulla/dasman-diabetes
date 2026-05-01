@@ -13,10 +13,11 @@ from dasman.agents.intent_classifier import (
     normalize_router_payload,
 )
 from dasman.api.deps import get_current_user
+from dasman.chat_threads import resolve_thread
 from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_read_workspace
-from dasman.db.models.content import Dataset, File, Image
+from dasman.db.models.content import Dataset, File, Image, Message
 from dasman.db.models.enums import AgentRunMode, FileKind
 from dasman.db.models.user import User
 from dasman.db.models.workspace import Workspace
@@ -59,6 +60,12 @@ async def classify_workflow_intent(
 ) -> IntentClassifyResponse:
     workspace = await _get_workspace_or_404(db, payload.workspace_id)
     await ensure_can_read_workspace(db, user=current_user, workspace=workspace)
+    thread = await resolve_thread(
+        db,
+        workspace_id=workspace.id,
+        user_id=current_user.id,
+        chat_thread_id=payload.chat_thread_id,
+    )
     if len(payload.prompt.strip()) > settings.max_agent_prompt_chars:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -70,6 +77,7 @@ async def classify_workflow_intent(
     memory_context = await WorkspaceContextBuilder(db).build(workspace.id)
     budgeter = ContextBudgeter(memory_context)
     resolved_prompt = budgeter.resolve_followup_prompt(payload.prompt)
+    recent_chat = await _recent_thread_chat(db, workspace_id=workspace.id, chat_thread_id=thread.id)
 
     if payload.forced_tool is not None:
         response = await _response_for_forced_tool(
@@ -88,6 +96,7 @@ async def classify_workflow_intent(
             memory_context=memory_context,
             budgeter=budgeter,
             resolved_prompt=resolved_prompt,
+            recent_chat=recent_chat,
             llm_registry=llm_registry,
             prompt_registry=prompt_registry,
         )
@@ -123,6 +132,7 @@ async def _response_for_router(
     memory_context: dict,
     budgeter: ContextBudgeter,
     resolved_prompt: str,
+    recent_chat: list[dict],
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
@@ -157,6 +167,7 @@ async def _response_for_router(
                 original_user_prompt=payload.prompt,
                 resolved_prompt=resolved_prompt,
                 attachments=_attachment_metadata(attachments),
+                recent_chat=recent_chat,
             ).prompt,
         )
         normalized = normalize_router_payload(raw, original_prompt=payload.prompt)
@@ -620,6 +631,21 @@ def _should_route_conversational(prompt: str, attachments: list[IntentAttachment
         }
         return not any(term in text for term in deep_workflow_terms)
     return False
+
+
+async def _recent_thread_chat(
+    db: AsyncSession, *, workspace_id: UUID, chat_thread_id: UUID
+) -> list[dict]:
+    result = await db.execute(
+        select(Message)
+        .where(Message.workspace_id == workspace_id, Message.chat_thread_id == chat_thread_id)
+        .order_by(Message.created_at.desc())
+        .limit(8)
+    )
+    return [
+        {"role": message.role.value, "content": message.content_md[:800]}
+        for message in reversed(list(result.scalars()))
+    ]
 
 
 async def _get_workspace_or_404(db: AsyncSession, workspace_id: UUID) -> Workspace:

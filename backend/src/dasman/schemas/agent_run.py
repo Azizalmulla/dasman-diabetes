@@ -15,6 +15,7 @@ class AgentRunCreateRequest(BaseModel):
     creativity_level: CreativityLevel = CreativityLevel.BALANCED
     prompt: str = Field(min_length=1, max_length=20000)
     options: dict = Field(default_factory=dict)
+    chat_thread_id: UUID | None = None
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -55,6 +56,7 @@ class AgentRunOut(BaseModel):
     id: UUID
     workspace_id: UUID
     started_by: UUID | None
+    chat_thread_id: UUID | None
     mode: str
     creativity_level: str
     input_json: dict

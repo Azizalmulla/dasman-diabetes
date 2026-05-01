@@ -1,15 +1,62 @@
+"use client";
+
+import { useEffect } from "react";
+
 import { Empty } from "@/components/ui";
+import type { ChatThread } from "@/lib/api";
+import { apiRequest, getAccessToken } from "@/lib/api";
 
-import { SidebarSection } from "./sidebar-section";
+import { SidebarItem, SidebarSection } from "./sidebar-section";
+import { useShell } from "./shell-context";
 
-/**
- * Placeholder for the recent-chats list. Phase 2 ships an empty state only;
- * Phase 3 will hydrate this from the existing workspace messages API.
- */
-export function RecentChats() {
+export function RecentChats({ workspaceId }: { workspaceId?: string }) {
+  const { chatThreads, currentChatThreadId, setChatThreads, setCurrentChatThreadId } = useShell();
+
+  useEffect(() => {
+    if (!workspaceId) {
+      setChatThreads([]);
+      setCurrentChatThreadId(null);
+      return;
+    }
+    const token = getAccessToken();
+    if (!token) return;
+    let cancelled = false;
+    apiRequest<{ threads: ChatThread[] }>(`/api/workspaces/${workspaceId}/chat-threads`, {
+      token,
+    })
+      .then((response) => {
+        if (cancelled) return;
+        setChatThreads(response.threads);
+        setCurrentChatThreadId((current) => current ?? response.threads[0]?.id ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [setChatThreads, setCurrentChatThreadId, workspaceId]);
+
   return (
-    <SidebarSection title="Recent">
-      <p className="px-2 py-1 text-xs text-text-muted">No recent chats yet.</p>
+    <SidebarSection title="Recent chats">
+      {!workspaceId || !chatThreads.length ? (
+        <p className="px-2 py-1 text-xs text-text-muted">No recent chats yet.</p>
+      ) : (
+        chatThreads.map((thread) => (
+          <SidebarItem
+            key={thread.id}
+            active={thread.id === currentChatThreadId}
+            onClick={() => {
+              setCurrentChatThreadId(thread.id);
+              window.dispatchEvent(
+                new CustomEvent("dasman:select-research-chat", {
+                  detail: { chatThreadId: thread.id },
+                }),
+              );
+            }}
+          >
+            {thread.title || "Untitled research chat"}
+          </SidebarItem>
+        ))
+      )}
     </SidebarSection>
   );
 }

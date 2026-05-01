@@ -58,6 +58,7 @@ class IntentClassifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workspace_id: UUID
+    chat_thread_id: UUID | None = None
     prompt: str = Field(min_length=1, max_length=20000)
     attached: IntentAttachmentContext = Field(default_factory=IntentAttachmentContext)
     forced_tool: IntentTool | None = None

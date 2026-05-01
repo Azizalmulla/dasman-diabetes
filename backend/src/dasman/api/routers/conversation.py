@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dasman.api.deps import get_current_user
 from dasman.api.routers.messages import get_workspace_for_message_route, message_out
+from dasman.chat_threads import resolve_thread, touch_thread_with_prompt
 from dasman.config import Settings, get_settings
 from dasman.core.audit import write_audit_log
 from dasman.core.workspace_access import ensure_can_manage_workspace
@@ -50,9 +51,17 @@ async def create_conversational_answer(
     workspace = await get_workspace_for_message_route(db, workspace_id)
     await ensure_can_manage_workspace(db, user=current_user, workspace=workspace)
     attachments = await _validated_attachments(db, workspace_id=workspace_id, payload=payload)
+    thread = await resolve_thread(
+        db,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        chat_thread_id=payload.chat_thread_id,
+    )
     memory_context = await WorkspaceContextBuilder(db).build(workspace_id)
     resolved_prompt = ContextBudgeter(memory_context).resolve_followup_prompt(payload.prompt)
-    recent_messages = await _recent_messages(db, workspace_id=workspace_id)
+    recent_messages = await _recent_messages(
+        db, workspace_id=workspace_id, chat_thread_id=thread.id
+    )
     attachment_context = await _attachment_context(
         db,
         workspace_id=workspace_id,
@@ -63,11 +72,13 @@ async def create_conversational_answer(
     user_message = Message(
         workspace_id=workspace_id,
         author_id=current_user.id,
+        chat_thread_id=thread.id,
         role=MessageRole.USER,
         content_md=payload.prompt.strip(),
     )
     db.add(user_message)
     await db.flush()
+    await touch_thread_with_prompt(db, thread=thread, prompt=payload.prompt)
 
     try:
         completion = await _complete_conversational_answer(
@@ -89,6 +100,7 @@ async def create_conversational_answer(
     assistant_message = Message(
         workspace_id=workspace_id,
         author_id=None,
+        chat_thread_id=thread.id,
         role=MessageRole.ASSISTANT,
         content_md=content_md,
     )
@@ -243,10 +255,12 @@ async def _attachment_context(
     }
 
 
-async def _recent_messages(db: AsyncSession, *, workspace_id: UUID) -> list[dict]:
+async def _recent_messages(
+    db: AsyncSession, *, workspace_id: UUID, chat_thread_id: UUID
+) -> list[dict]:
     result = await db.execute(
         select(Message)
-        .where(Message.workspace_id == workspace_id)
+        .where(Message.workspace_id == workspace_id, Message.chat_thread_id == chat_thread_id)
         .order_by(Message.created_at.desc())
         .limit(8)
     )

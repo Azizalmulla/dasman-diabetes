@@ -53,11 +53,13 @@ class ContextBudgeter:
         original_user_prompt: str,
         resolved_prompt: str,
         attachments: list[dict[str, Any]],
+        recent_chat: list[dict[str, Any]] | None = None,
     ) -> BudgetedPrompt:
         context = {
             "original_user_prompt": original_user_prompt.strip(),
             "resolved_prompt": resolved_prompt.strip(),
             "research_state": self._compact_research_state(),
+            "current_thread_recent_chat": recent_chat or [],
             "recent_workflows": self._recent_workflows(limit=4),
             "attached_file_metadata_only": attachments[:5],
             "safety_rules": self._safety_rules(),
