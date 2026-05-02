@@ -735,9 +735,20 @@ export type ChatAttachment = {
   image_id?: string;
 };
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE_URL = apiBaseUrl();
 const DEFAULT_ERROR_MESSAGE = "Request failed. Please try again.";
 let refreshInFlight: Promise<AuthTokens | null> | null = null;
+
+function apiBaseUrl() {
+  if (
+    typeof window !== "undefined" &&
+    (window.location.port === "3180" || window.location.port === "3000") &&
+    (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+  ) {
+    return `http://${window.location.hostname}:8000`;
+  }
+  return process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+}
 
 function safeErrorMessage(payload: unknown, fallback = DEFAULT_ERROR_MESSAGE) {
   if (!payload || typeof payload !== "object") {
