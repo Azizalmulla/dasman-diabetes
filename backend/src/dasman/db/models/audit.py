@@ -3,11 +3,11 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import ForeignKey, Index, String
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dasman.db.base import Base
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from dasman.db.types import JSONB, UUID
 
 
 class AuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):

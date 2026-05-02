@@ -128,6 +128,42 @@ async def _load_user_for_auth(db: AsyncSession, user_id: UUID) -> User | None:
     return result.scalar_one_or_none()
 
 
+def _desktop_display_name(email: str) -> str:
+    local_part = email.split("@", 1)[0].strip()
+    return local_part or "Desktop user"
+
+
+async def _create_first_desktop_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+) -> tuple[User, str]:
+    user_count = await db.scalar(select(func.count()).select_from(User))
+    if user_count != 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+
+    organization = await _organization_for_registration(
+        db,
+        is_first_user=True,
+        organization_name=None,
+    )
+    role_name = FIRST_USER_ROLE
+    role = await _get_role(db, role_name)
+    user = User(
+        organization_id=organization.id,
+        email=email,
+        password_hash=hash_password(password),
+        display_name=_desktop_display_name(email),
+    )
+    db.add(user)
+    await db.flush()
+    db.add(Identity(user_id=user.id, provider="local", subject=email, metadata_json={}))
+    db.add(UserRole(user_id=user.id, role_id=role.id))
+    user.organization = organization
+    return user, role_name
+
+
 @router.post("/register", response_model=AuthTokens, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
@@ -138,7 +174,8 @@ async def register(
     email = _normalize_email(payload.email)
 
     # Serialize registration so only one transaction can observe an empty users table.
-    await db.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
+    if db.get_bind().dialect.name != "sqlite":
+        await db.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
 
     existing_result = await db.execute(select(User).where(User.email == email))
     if existing_result.scalar_one_or_none() is not None:
@@ -214,6 +251,14 @@ async def login(
         )
     )
     user = result.scalar_one_or_none()
+    created_role_name: str | None = None
+
+    if user is None and settings.app_env.lower() == "desktop":
+        user, created_role_name = await _create_first_desktop_user(
+            db,
+            email=email,
+            password=payload.password,
+        )
 
     if (
         user is None
@@ -240,7 +285,7 @@ async def login(
         actor_user_id=user.id,
         entity_type="user",
         entity_id=user.id,
-        metadata={"email": email},
+        metadata={"email": email, "created_first_desktop_user": created_role_name is not None},
         request=request,
     )
     await db.commit()
@@ -249,7 +294,7 @@ async def login(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=_token_expires_in(settings),
-        user=_user_out(user),
+        user=_user_out(user, {created_role_name} if created_role_name else None),
     )
 
 

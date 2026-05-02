@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import json
+from collections.abc import AsyncIterator
 
 import httpx
 
@@ -143,6 +145,119 @@ class OpenAIProvider:
             input_tokens=int(usage.get("input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0),
         )
+
+    async def stream_complete(
+        self,
+        *,
+        model: str,
+        messages: list[LLMMessage],
+        temperature: float = 0.2,
+        model_role: str | None = None,
+    ) -> AsyncIterator[str]:
+        try:
+            self.settings.validate_llm_runtime()
+        except RuntimeError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
+
+        if _uses_responses_api(model):
+            payload: dict = {
+                "model": model,
+                "input": [
+                    {"role": message.role, "content": message.content} for message in messages
+                ],
+                "reasoning": {"effort": self._reasoning_effort_for_role(model_role)},
+                "stream": True,
+            }
+            async for delta in self._stream_openai(
+                endpoint="responses",
+                payload=payload,
+                model=model,
+                provider_label="OpenAI provider",
+                config_hint="Set OPENAI_MODEL_MAIN in .env to a streaming-capable Responses API model.",
+                timeout_seconds=self._timeout_for_role(model_role),
+                parser=_responses_stream_delta,
+            ):
+                yield delta
+            return
+
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": message.role, "content": message.content} for message in messages
+            ],
+            "temperature": temperature,
+            "stream": True,
+        }
+        async for delta in self._stream_openai(
+            endpoint="chat/completions",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI provider",
+            config_hint="Set OPENAI_MODEL_MAIN in .env to a streaming-capable Chat Completions model.",
+            timeout_seconds=self._timeout_for_role(model_role),
+            parser=_chat_completions_stream_delta,
+        ):
+            yield delta
+
+    async def stream_complete_with_attachments(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput] | None = None,
+        images: list[LLMImageInput] | None = None,
+        model_role: str | None = None,
+    ) -> AsyncIterator[str]:
+        try:
+            self.settings.validate_llm_runtime()
+        except RuntimeError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
+        if not _uses_responses_api(model):
+            raise LLMConfigurationError(
+                "File and image inputs require a Responses API model such as GPT-5.5."
+            )
+
+        content: list[dict] = [{"type": "input_text", "text": user_prompt}]
+        for file_input in files or []:
+            encoded = base64.b64encode(file_input.path.read_bytes()).decode("ascii")
+            content.append(
+                {
+                    "type": "input_file",
+                    "filename": file_input.filename,
+                    "file_data": f"data:{file_input.mime};base64,{encoded}",
+                    "detail": "low",
+                }
+            )
+        for image_input in images or []:
+            encoded = base64.b64encode(image_input.path.read_bytes()).decode("ascii")
+            content.append(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{image_input.mime};base64,{encoded}",
+                    "detail": "high",
+                }
+            )
+
+        payload: dict = {
+            "model": model,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": content},
+            ],
+            "reasoning": {"effort": self._reasoning_effort_for_role(model_role)},
+            "stream": True,
+        }
+        async for delta in self._stream_openai(
+            endpoint="responses",
+            payload=payload,
+            model=model,
+            provider_label="OpenAI provider",
+            config_hint="Set OPENAI_MODEL_MAIN in .env to a streaming-capable Responses API model.",
+            timeout_seconds=self._timeout_for_role(model_role),
+            parser=_responses_stream_delta,
+        ):
+            yield delta
 
     async def _complete_with_chat_completions(
         self,
@@ -301,6 +416,67 @@ class OpenAIProvider:
             )
         return response
 
+    async def _stream_openai(
+        self,
+        *,
+        endpoint: str,
+        payload: dict,
+        model: str,
+        provider_label: str,
+        config_hint: str,
+        timeout_seconds: float,
+        parser,
+    ) -> AsyncIterator[str]:
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.settings.openai_base_url.rstrip('/')}/{endpoint}",
+                    headers={
+                        "authorization": f"Bearer {self.settings.openai_api_key}",
+                        "content-type": "application/json",
+                    },
+                    json=payload,
+                ) as response:
+                    if response.status_code == 401:
+                        raise LLMConfigurationError(
+                            f"{provider_label} rejected the API key. Verify OPENAI_API_KEY in .env."
+                        )
+                    if response.status_code in {400, 404}:
+                        error_body = await response.aread()
+                        error_hint = _safe_openai_error_hint_from_bytes(error_body)
+                        raise LLMConfigurationError(
+                            f"{provider_label} rejected the configured model '{model}' "
+                            f"for /v1/{endpoint}. {error_hint} {config_hint}"
+                        )
+                    if response.status_code >= 400:
+                        error_body = await response.aread()
+                        error_hint = _safe_openai_error_hint_from_bytes(error_body)
+                        raise LLMProviderError(
+                            f"{provider_label} returned HTTP {response.status_code}. {error_hint}"
+                        )
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        payload_text = line.removeprefix("data: ").strip()
+                        if not payload_text or payload_text == "[DONE]":
+                            continue
+                        try:
+                            data = json.loads(payload_text)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = parser(data)
+                        if delta:
+                            yield delta
+        except httpx.ReadTimeout as exc:
+            raise LLMProviderError(
+                f"{provider_label} request timed out while streaming from OpenAI."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise LLMProviderError(
+                f"{provider_label} streaming request failed (transport error: {type(exc).__name__})"
+            ) from exc
+
 
 def _uses_responses_api(model: str) -> bool:
     normalized = model.lower()
@@ -345,6 +521,26 @@ def _safe_openai_error_hint(response: httpx.Response) -> str:
     return f"OpenAI error ({'; '.join(parts)})." if parts else ""
 
 
+def _safe_openai_error_hint_from_bytes(content: bytes) -> str:
+    try:
+        error = json.loads(content.decode("utf-8")).get("error", {})
+    except (UnicodeDecodeError, ValueError, AttributeError):
+        return ""
+    if not isinstance(error, dict):
+        return ""
+    parts = []
+    code = error.get("code")
+    param = error.get("param")
+    message = error.get("message")
+    if code:
+        parts.append(f"code={code}")
+    if param:
+        parts.append(f"param={param}")
+    if isinstance(message, str) and message:
+        parts.append(f"message={message[:240]}")
+    return f"OpenAI error ({'; '.join(parts)})." if parts else ""
+
+
 def _response_output_text(data: dict) -> str:
     output_text = data.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
@@ -361,3 +557,18 @@ def _response_output_text(data: dict) -> str:
             if isinstance(text, str):
                 parts.append(text)
     return "\n".join(parts).strip()
+
+
+def _responses_stream_delta(data: dict) -> str:
+    if data.get("type") == "response.output_text.delta":
+        delta = data.get("delta")
+        return delta if isinstance(delta, str) else ""
+    return ""
+
+
+def _chat_completions_stream_delta(data: dict) -> str:
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    delta = choices[0].get("delta", {}).get("content")
+    return delta if isinstance(delta, str) else ""

@@ -45,6 +45,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(images_router, prefix="/api")
     app.include_router(files_router, prefix="/api")
 
+    if resolved_settings.app_env.lower() == "desktop":
+        from dasman.db.bootstrap import bootstrap_desktop_database
+
+        @app.on_event("startup")
+        async def _bootstrap_desktop_database() -> None:
+            await bootstrap_desktop_database()
+
     @app.exception_handler(RequestValidationError)
     async def _safe_validation_handler(
         request: Request, exc: RequestValidationError

@@ -57,6 +57,7 @@ REPORT_TYPES = {
 }
 
 CREATIVITY_LEVELS = {"conservative", "balanced", "wild"}
+EXECUTION_TIMINGS = {"answer_now", "ask_first", "run_workflow_now"}
 
 
 class IntentRouterError(RuntimeError):
@@ -122,6 +123,26 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
 
     rationale = payload.get("rationale")
     rationale_text = str(rationale or "Routed by workflow intent classifier.")[:240]
+    execution = payload.get("execution")
+    execution = execution if isinstance(execution, dict) else {}
+    execution_timing = _allowed_string(
+        execution,
+        "timing",
+        EXECUTION_TIMINGS,
+        _default_execution_timing(tool),
+    )
+    user_requested_no_full_workflow = bool(execution.get("user_requested_no_full_workflow"))
+    should_start_agent_run = execution.get("should_start_agent_run")
+    should_start_agent_run = (
+        should_start_agent_run
+        if isinstance(should_start_agent_run, bool)
+        else tool in RUNNABLE_WORKFLOW_TOOLS and execution_timing == "run_workflow_now"
+    )
+    if tool in {IntentTool.CONVERSATIONAL_ANSWER, IntentTool.ASK_CLARIFICATION}:
+        should_start_agent_run = False
+        execution_timing = "ask_first" if tool == IntentTool.ASK_CLARIFICATION else "answer_now"
+    elif execution_timing != "run_workflow_now":
+        should_start_agent_run = False
 
     prompt = _arg_string(arguments, "prompt") or original_prompt.strip()
     normalized_args: dict[str, Any] = {"prompt": prompt}
@@ -166,6 +187,9 @@ def normalize_router_payload(payload: dict[str, Any], *, original_prompt: str) -
         "tool": tool,
         "confidence": confidence,
         "rationale": rationale_text,
+        "execution_timing": execution_timing,
+        "should_start_agent_run": bool(should_start_agent_run),
+        "user_requested_no_full_workflow": user_requested_no_full_workflow,
         "arguments": normalized_args,
     }
 
@@ -186,3 +210,11 @@ def _allowed_string(
 ) -> str:
     value = _arg_string(arguments, name)
     return value if value in allowed else default
+
+
+def _default_execution_timing(tool: IntentTool) -> str:
+    if tool == IntentTool.CONVERSATIONAL_ANSWER:
+        return "answer_now"
+    if tool == IntentTool.ASK_CLARIFICATION:
+        return "ask_first"
+    return "run_workflow_now"

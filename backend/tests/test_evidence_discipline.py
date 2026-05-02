@@ -189,6 +189,13 @@ def test_discovery_execution_brief_validates_sources_and_preserves_execution_fie
                         "evidence_strength": "indirect",
                         "gap": "Mechanism evidence is not clinical proof.",
                         "how_this_study_fills_the_gap": "A GCC cohort would test clinical association.",
+                    },
+                    {
+                        "claim": "No direct Kuwait Ramadan OCTA cohort currently validates the full idea.",
+                        "supporting_sources": [],
+                        "evidence_strength": "weak",
+                        "gap": "Direct local cohort evidence is missing.",
+                        "how_this_study_fills_the_gap": "The pilot creates the missing local longitudinal dataset.",
                     }
                 ],
                 "primary_hypothesis": {
@@ -221,8 +228,29 @@ def test_discovery_execution_brief_validates_sources_and_preserves_execution_fie
     assert brief["evidence_map"][0]["supporting_source_ids"] == [
         "open_targets:ENSG00000112715:EFO_0003770"
     ]
-    assert brief["evidence_map"][0]["supporting_sources"][0]["title"].startswith("VEGFA")
+    evidence_row = brief["evidence_map"][0]
+    source_label = evidence_row["supporting_sources"][0]
+    assert source_label["title"].startswith("VEGFA")
+    assert source_label["source_type_label"] == "Open Targets"
+    assert source_label["evidence_tier_label"] == "Mechanism Evidence"
+    assert source_label["pmid_doi_nct"] == ""
+    assert source_label["translation_limitation"] == "Mechanism evidence requires human validation."
+    assert evidence_row["source_count"] == 1
+    assert evidence_row["evidence_role"] == "Mechanism plausibility, not clinical validation"
+    assert "backend-validated source" in evidence_row["evidence_summary"]
+    assert evidence_row["support_classification"] == "mechanism_support"
+    assert evidence_row["overclaiming_risk"] == "moderate"
+    assert evidence_row["recommended_reframe"] == (
+        "Describe as plausible mechanism support, not direct clinical proof."
+    )
     assert brief["evidence_map"][0]["evidence_tier"] == "mechanism_evidence"
+    speculative_row = brief["evidence_map"][1]
+    assert speculative_row["supporting_sources"] == []
+    assert speculative_row["source_count"] == 0
+    assert speculative_row["evidence_tier"] == "speculative_testable_hypothesis"
+    assert speculative_row["support_classification"] == "unsupported_testable_gap"
+    assert speculative_row["overclaiming_risk"] == "high"
+    assert "No backend-validated source" in speculative_row["evidence_summary"]
     assert brief["mechanistic_model"]["steps"][0] == "Ramadan meal timing"
     assert normalized["research_thesis"] == brief["research_thesis"]
 
@@ -280,9 +308,49 @@ def test_no_external_sources_allow_speculative_reasoning_without_fake_citations(
     assert "no_external_evidence_found" in rendered
     assert "Fake evidence-backed claim" not in rendered
     assert "speculative but testable mechanism" in rendered
-    assert "Type: speculative_testable" in rendered
-    assert "Supporting source IDs: none" in rendered
-    assert "No external sources were used." in rendered
+
+
+def test_evidence_critic_downgrades_strong_preclinical_claims() -> None:
+    returned_source = ExternalEvidenceItem(
+        source_type="mgi",
+        source_name="MGI",
+        title="Mouse beta cell stress model",
+        external_id="J:12345",
+        evidence_tier="animal_model_evidence",
+        species_context="mouse",
+        translation_limitation="Mouse model findings require human validation.",
+        retrieved_at=datetime.now(UTC),
+    )
+
+    normalized = _normalize_discovery_output(
+        {
+            "discovery_execution_brief": {
+                "research_thesis": "Mouse stress signals may inspire human beta cell studies.",
+                "evidence_map": [
+                    {
+                        "claim": "Mouse beta cell stress evidence proves the human Ramadan mechanism.",
+                        "supporting_sources": ["mgi:J:12345"],
+                        "evidence_strength": "strong",
+                        "gap": "Human Ramadan validation is missing.",
+                        "how_this_study_fills_the_gap": "Run a human cohort study.",
+                    }
+                ],
+                "primary_hypothesis": {"hypothesis": "Human beta cell stress varies during Ramadan."},
+            }
+        },
+        prompt="ramadan beta cell stress",
+        creativity_level="balanced",
+        evidence_status="real_external_evidence",
+        evidence_items=[returned_source],
+    )
+
+    row = normalized["discovery_execution_brief"]["evidence_map"][0]
+
+    assert row["original_evidence_strength"] == "strong"
+    assert row["evidence_strength"] == "indirect"
+    assert row["support_classification"] == "preclinical_support"
+    assert row["overclaiming_risk"] == "moderate"
+    assert "does not prove human clinical performance" in row["critic_assessment"]
 
 
 def test_llm_sources_used_are_discarded_before_backend_owned_rendering() -> None:

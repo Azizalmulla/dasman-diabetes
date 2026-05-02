@@ -254,8 +254,13 @@ def _evidence_map(output: dict[str, Any]) -> dict[str, Any]:
             if isinstance(item.get("supporting_sources"), list)
             else [],
             "evidence_strength": _text(item.get("evidence_strength")),
+            "original_evidence_strength": _text(item.get("original_evidence_strength")),
             "evidence_tier": _text(item.get("evidence_tier")),
             "species_context": _text(item.get("species_context")),
+            "support_classification": _text(item.get("support_classification")),
+            "overclaiming_risk": _text(item.get("overclaiming_risk")),
+            "critic_assessment": _text(item.get("critic_assessment")),
+            "recommended_reframe": _text(item.get("recommended_reframe")),
             "gap": _text(item.get("gap")),
             "how_this_study_fills_the_gap": _text(item.get("how_this_study_fills_the_gap")),
         }
@@ -426,6 +431,7 @@ def _artifacts(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
             }
         ],
         "creative_provenance": _creative_provenance(agent_run, output),
+        "research_brain": _research_brain(agent_run, output),
         "discovery_execution_brief": [
             {
                 "agent_run_id": str(agent_run.id),
@@ -823,8 +829,270 @@ def _merge_artifacts(previous: Any, current: dict[str, Any]) -> dict[str, Any]:
             key="agent_run_id",
             limit=8,
         ),
+        "research_brain": _merge_research_brain(
+            previous_map.get("research_brain"), current.get("research_brain")
+        ),
     }
     return merged
+
+
+def _research_brain(agent_run: AgentRun, output: dict[str, Any]) -> dict[str, Any]:
+    execution = _execution_brief(output)
+    evidence = _evidence_map(output)
+    strongest = _strongest_direction(output)
+    hypotheses = _active_hypotheses(output)
+    open_questions = _open_questions(output)
+    next_steps = _next_steps(output)
+    mode = agent_run.mode.value
+    run_id = str(agent_run.id)
+
+    operational = execution.get("operational_study_design") if execution else {}
+    ai_plan = execution.get("ai_data_science_plan") if execution else {}
+    dasman_feasibility = execution.get("dasman_feasibility") if execution else {}
+
+    research_focus = _brain_items(
+        [
+            strongest.get("direction"),
+            execution.get("research_thesis") if execution else "",
+            output.get("research_goal_interpretation"),
+            output.get("question_interpretation"),
+        ],
+        category="research_focus",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    active_hypotheses = [
+        _brain_item(
+            category="active_hypotheses",
+            statement=_text(hypothesis.get("hypothesis")),
+            confidence=_hypothesis_confidence(hypothesis),
+            source=mode,
+            agent_run_id=run_id,
+            metadata={
+                "short_title": _text(hypothesis.get("short_title")),
+                "evidence_strength": _text(hypothesis.get("evidence_strength")),
+                "next_experiment": _text(hypothesis.get("next_experiment")),
+                "supporting_source_ids": _string_list(hypothesis.get("supporting_source_ids"))[:8],
+                "speculation_level": _text(hypothesis.get("speculation_level")),
+            },
+        )
+        for hypothesis in hypotheses[:8]
+        if _text(hypothesis.get("hypothesis"))
+    ]
+    evidence_gaps = [
+        _brain_item(
+            category="evidence_gaps",
+            statement=_text(question.get("question")),
+            confidence="confirmed" if evidence.get("evidence_status") == "real_external_evidence" else "inferred",
+            source=mode,
+            agent_run_id=run_id,
+            metadata={
+                "why_it_matters": _text(question.get("why_it_matters")),
+                "suggested_search_or_data_needed": _text(
+                    question.get("suggested_search_or_data_needed")
+                ),
+            },
+        )
+        for question in open_questions[:10]
+        if _text(question.get("question"))
+    ]
+    evidence_gaps.extend(
+        _brain_item(
+            category="evidence_gaps",
+            statement=_text(row.get("gap")),
+            confidence="confirmed" if row.get("supporting_source_ids") else "inferred",
+            source=mode,
+            agent_run_id=run_id,
+            metadata={
+                "claim": _text(row.get("claim")),
+                "support_classification": _text(row.get("support_classification")),
+                "overclaiming_risk": _text(row.get("overclaiming_risk")),
+            },
+        )
+        for row in list(evidence.get("execution_evidence_map") or [])[:8]
+        if isinstance(row, dict) and _text(row.get("gap"))
+    )
+    datasets_and_modalities = _brain_items(
+        [
+            _field_value(operational, "required_dataset"),
+            _field_value(operational, "minimum_dataset_needed"),
+            _field_value(dasman_feasibility, "minimum_viable_dataset"),
+            _field_value(ai_plan, "required_features"),
+            _field_value(ai_plan, "data_modalities"),
+        ]
+        + [
+            source.get("dataset_reuse_opportunity")
+            for source in list(evidence.get("dataset_reuse_opportunities") or [])[:6]
+            if isinstance(source, dict)
+        ],
+        category="datasets_and_modalities",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    population_context = _brain_items(
+        [
+            _field_value(operational, "population"),
+            _field_value(operational, "cohort"),
+            _field_value(operational, "inclusion_criteria"),
+            execution.get("dasman_gcc_relevance") if execution else "",
+            strongest.get("gcc_kuwait_opportunity"),
+        ],
+        category="population_context",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    methods_preferences = _brain_items(
+        [
+            _field_value(operational, "study_design"),
+            _field_value(operational, "primary_endpoint"),
+            _field_value(operational, "sample_size_logic"),
+            _field_value(ai_plan, "model_type"),
+            _field_value(ai_plan, "validation_strategy"),
+            strongest.get("recommended_first_study"),
+        ],
+        category="methods_preferences",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    rejected_or_weak_ideas = _brain_items(
+        [
+            row.get("critic_assessment") or row.get("recommended_reframe")
+            for row in list(evidence.get("execution_evidence_map") or [])[:8]
+            if isinstance(row, dict)
+            and row.get("overclaiming_risk") in {"high", "moderate"}
+        ]
+        + [
+            item.get("gap")
+            for item in list(evidence.get("limitations_or_weak_evidence") or [])[:8]
+            if isinstance(item, dict)
+        ],
+        category="rejected_or_weak_ideas",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    promising_next_steps = _brain_items(
+        next_steps,
+        category="promising_next_steps",
+        confidence="inferred",
+        source=mode,
+        agent_run_id=run_id,
+    )
+    return {
+        "version": "2.0",
+        "memory_policy": {
+            "raw_dataset_rows_included": False,
+            "raw_image_bytes_included": False,
+            "confidence_levels": ["confirmed", "inferred", "speculative"],
+        },
+        "research_focus": research_focus[:8],
+        "active_hypotheses": active_hypotheses[:10],
+        "evidence_gaps": _dedupe_dicts(evidence_gaps, key="memory_key", limit=12),
+        "datasets_and_modalities": datasets_and_modalities[:10],
+        "population_context": population_context[:8],
+        "methods_preferences": methods_preferences[:10],
+        "rejected_or_weak_ideas": rejected_or_weak_ideas[:10],
+        "promising_next_steps": promising_next_steps[:12],
+    }
+
+
+def _merge_research_brain(previous: Any, current: Any) -> dict[str, Any]:
+    previous_brain = previous if isinstance(previous, dict) else {}
+    current_brain = current if isinstance(current, dict) else {}
+    categories = [
+        "research_focus",
+        "active_hypotheses",
+        "evidence_gaps",
+        "datasets_and_modalities",
+        "population_context",
+        "methods_preferences",
+        "rejected_or_weak_ideas",
+        "promising_next_steps",
+    ]
+    merged = {
+        "version": "2.0",
+        "memory_policy": current_brain.get("memory_policy")
+        or previous_brain.get("memory_policy")
+        or {
+            "raw_dataset_rows_included": False,
+            "raw_image_bytes_included": False,
+            "confidence_levels": ["confirmed", "inferred", "speculative"],
+        },
+    }
+    for category in categories:
+        merged[category] = _dedupe_dicts(
+            list(current_brain.get(category) or []) + list(previous_brain.get(category) or []),
+            key="memory_key",
+            limit=16 if category in {"active_hypotheses", "evidence_gaps"} else 12,
+        )
+    return merged
+
+
+def _brain_items(
+    values: list[Any],
+    *,
+    category: str,
+    confidence: str,
+    source: str,
+    agent_run_id: str,
+) -> list[dict[str, Any]]:
+    return [
+        _brain_item(
+            category=category,
+            statement=_text(value),
+            confidence=confidence,
+            source=source,
+            agent_run_id=agent_run_id,
+        )
+        for value in values
+        if _text(value)
+    ]
+
+
+def _brain_item(
+    *,
+    category: str,
+    statement: str,
+    confidence: str,
+    source: str,
+    agent_run_id: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    clean_statement = _text(statement, 700)
+    item: dict[str, Any] = {
+        "memory_key": f"{category}:{clean_statement.lower()[:180]}",
+        "statement": clean_statement,
+        "confidence": confidence if confidence in {"confirmed", "inferred", "speculative"} else "inferred",
+        "source": source,
+        "agent_run_id": agent_run_id,
+    }
+    clean_metadata = {
+        key: value
+        for key, value in (metadata or {}).items()
+        if value not in (None, "", [], {})
+    }
+    if clean_metadata:
+        item["metadata"] = clean_metadata
+    return item
+
+
+def _field_value(value: Any, key: str) -> Any:
+    return value.get(key) if isinstance(value, dict) else ""
+
+
+def _hypothesis_confidence(hypothesis: dict[str, Any]) -> str:
+    hypothesis_type = _text(hypothesis.get("hypothesis_type")).lower()
+    speculation_level = _text(hypothesis.get("speculation_level")).lower()
+    evidence_strength = _text(hypothesis.get("evidence_strength")).lower()
+    if "speculative" in hypothesis_type or speculation_level in {"high", "speculative"}:
+        return "speculative"
+    if evidence_strength in {"strong", "high"}:
+        return "confirmed"
+    return "inferred"
 
 
 def _creative_provenance(agent_run: AgentRun, output: dict[str, Any]) -> list[dict[str, Any]]:

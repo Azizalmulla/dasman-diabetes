@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -77,3 +78,25 @@ class LLMProvider(Protocol):
         model_role: str | None = None,
     ) -> LLMCompletion:
         """Return a model completion with explicit file and image inputs."""
+
+    def stream_complete(
+        self,
+        *,
+        model: str,
+        messages: list[LLMMessage],
+        temperature: float = 0.2,
+        model_role: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Stream plain text deltas for a model completion."""
+
+    def stream_complete_with_attachments(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        files: list[LLMFileInput] | None = None,
+        images: list[LLMImageInput] | None = None,
+        model_role: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Stream plain text deltas with explicit file and image inputs."""

@@ -21,7 +21,9 @@ export function AppShell({
     <ShellProvider>
       <div className="flex h-screen w-full bg-canvas text-text">
         <Sidebar workspaceId={workspaceId} />
-        <main className="flex h-screen flex-1 flex-col overflow-hidden">{children}</main>
+        <main className="flex h-screen flex-1 flex-col overflow-hidden bg-canvas">
+          {children}
+        </main>
         {showRightPanel ? (
           <RightPanel
             workspaceId={workspaceId}

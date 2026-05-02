@@ -1612,6 +1612,8 @@ def _normalize_discovery_output(
             key: output["discovery_execution_brief"].get(key)
             for key in (
                 "research_thesis",
+                "brief_type",
+                "key_takeaway",
                 "dasman_gcc_relevance",
                 "evidence_map",
                 "primary_hypothesis",
@@ -1623,6 +1625,8 @@ def _normalize_discovery_output(
                 "scientific_rigor_panel",
                 "clinical_translation_pathway",
                 "execution_roadmap",
+                "dasman_feasibility",
+                "adaptive_sections",
                 "limitations",
                 "exportable_outputs",
             )
@@ -1762,6 +1766,15 @@ def _normalize_hypotheses(
                 "impact_reason": str(hypothesis.get("impact_reason") or "").strip(),
                 "feasibility_score": hypothesis.get("feasibility_score", ""),
                 "feasibility_reason": str(hypothesis.get("feasibility_reason") or "").strip(),
+                "testability_score": hypothesis.get("testability_score", ""),
+                "testability_reason": str(hypothesis.get("testability_reason") or "").strip(),
+                "dasman_fit_score": hypothesis.get("dasman_fit_score", ""),
+                "dasman_fit_reason": str(hypothesis.get("dasman_fit_reason") or "").strip(),
+                "falsification_test": str(hypothesis.get("falsification_test") or "").strip(),
+                "validation_path": str(hypothesis.get("validation_path") or "").strip(),
+                "minimum_viable_dataset": str(
+                    hypothesis.get("minimum_viable_dataset") or ""
+                ).strip(),
                 "evidence_strength": str(hypothesis.get("evidence_strength") or "weak").strip(),
                 "evidence_reason": str(hypothesis.get("evidence_reason") or "").strip(),
                 "supporting_source_ids": supporting_source_ids,
@@ -2196,6 +2209,12 @@ def _normalize_discovery_execution_brief(
         required=False,
     )
     brief = {
+        "brief_type": _text_or_fallback(source.get("brief_type"), "execution_brief"),
+        "key_takeaway": _text_or_fallback(
+            source.get("key_takeaway"),
+            program.get("why_this_direction_wins"),
+            output.get("research_goal_interpretation"),
+        ),
         "research_thesis": _text_or_fallback(
             source.get("research_thesis"),
             program.get("strongest_research_direction"),
@@ -2284,6 +2303,22 @@ def _normalize_discovery_execution_brief(
                 "publication_path": program.get("possible_publication_angle", ""),
             },
         ),
+        "dasman_feasibility": _normalize_named_text_fields(
+            source.get("dasman_feasibility"),
+            [
+                "available_data_needed",
+                "missing_data_risks",
+                "minimum_viable_dataset",
+                "operational_burden",
+                "likely_collaborators",
+                "go_no_go_criteria",
+            ],
+            fallback={
+                "minimum_viable_dataset": program.get("minimum_dataset_needed", ""),
+                "go_no_go_criteria": program.get("recommended_first_study", ""),
+            },
+        ),
+        "adaptive_sections": _normalize_adaptive_sections(source.get("adaptive_sections")),
         "limitations": _string_list(source.get("limitations"))
         or _string_list(output.get("overall_limitations"))
         or _string_list(output.get("unsupported_or_missing_evidence")),
@@ -2345,26 +2380,59 @@ def _normalize_execution_evidence_map(
         if not claim:
             continue
         context = _evidence_context_for_source_ids(source_ids, evidence_items=evidence_items)
+        source_labels = _source_labels_for_ids(
+            source_ids,
+            evidence_items=evidence_items,
+            what_it_supports=claim,
+        )
+        evidence_strength = _allowed_value(
+            row.get("evidence_strength") or row.get("confidence"),
+            allowed=CLAIM_CONFIDENCE_VALUES | {"weak", "moderate", "strong", "indirect"},
+            fallback="weak" if not source_ids else "moderate",
+        )
+        evidence_tier = context["evidence_tier"] if source_ids else "speculative_testable_hypothesis"
+        species_context = context["species_context"] if source_ids else "unknown"
+        critic = _critic_assessment_for_evidence_row(
+            claim=claim,
+            source_count=len(source_labels),
+            evidence_strength=evidence_strength,
+            evidence_tier=evidence_tier,
+            species_context=species_context,
+            gap=str(row.get("gap") or row.get("what_it_does_not_prove") or "").strip(),
+        )
+        adjusted_strength = critic["adjusted_evidence_strength"]
         normalized.append(
             {
                 "claim": claim,
                 "supporting_source_ids": source_ids,
-                "supporting_sources": _source_labels_for_ids(
-                    source_ids,
-                    evidence_items=evidence_items,
-                    what_it_supports=claim,
+                "supporting_sources": source_labels,
+                "source_count": len(source_labels),
+                "evidence_strength": adjusted_strength,
+                "original_evidence_strength": evidence_strength,
+                "evidence_tier": evidence_tier,
+                "evidence_tier_label": _labelize_snake(evidence_tier),
+                "species_context": species_context,
+                "species_context_label": _labelize_snake(species_context),
+                "evidence_role": _evidence_role_for_tier(evidence_tier),
+                "evidence_summary": _evidence_summary(
+                    source_labels=source_labels,
+                    evidence_strength=adjusted_strength,
+                    evidence_tier=evidence_tier,
+                    species_context=species_context,
                 ),
-                "evidence_strength": _allowed_value(
-                    row.get("evidence_strength") or row.get("confidence"),
-                    allowed=CLAIM_CONFIDENCE_VALUES | {"weak", "moderate", "strong", "indirect"},
-                    fallback="weak" if not source_ids else "moderate",
+                "support_classification": critic["support_classification"],
+                "overclaiming_risk": critic["overclaiming_risk"],
+                "critic_assessment": critic["critic_assessment"],
+                "recommended_reframe": critic["recommended_reframe"],
+                "gap": _text_or_fallback(
+                    row.get("gap"),
+                    row.get("what_it_does_not_prove"),
+                    "This claim has not yet been tested in the proposed Dasman/Kuwait study context.",
                 ),
-                "evidence_tier": context["evidence_tier"] if source_ids else "speculative_testable_hypothesis",
-                "species_context": context["species_context"] if source_ids else "unknown",
-                "gap": str(row.get("gap") or row.get("what_it_does_not_prove") or "").strip(),
-                "how_this_study_fills_the_gap": str(
-                    row.get("how_this_study_fills_the_gap") or ""
-                ).strip(),
+                "how_this_study_fills_the_gap": _text_or_fallback(
+                    row.get("how_this_study_fills_the_gap"),
+                    "The proposed study directly tests whether this evidence signal holds in the target population, data modality, and clinical workflow.",
+                ),
             }
         )
     return normalized[:8]
@@ -2389,10 +2457,16 @@ def _source_labels_for_ids(
                 "title": item.title,
                 "year_or_date": item.year_or_date or "",
                 "journal_or_source": item.journal_or_venue or item.source_name,
-                "pmid_doi_nct": item.doi or item.external_id or "",
+                "pmid_doi_nct": _clean_source_identifier(item),
                 "source_type": item.source_type,
+                "source_type_label": _labelize_snake(item.source_type),
                 "evidence_tier": item.evidence_tier,
+                "evidence_tier_label": _labelize_snake(item.evidence_tier),
                 "species_context": item.species_context,
+                "species_context_label": _labelize_snake(item.species_context),
+                "translation_limitation": item.translation_limitation or "",
+                "dataset_reuse_opportunity": item.dataset_reuse_opportunity or "",
+                "imaging_source_type": item.imaging_source_type or "",
                 "what_it_supports": what_it_supports,
             }
         )
@@ -2401,9 +2475,142 @@ def _source_labels_for_ids(
 
 def _source_display_label(item: ExternalEvidenceItem) -> str:
     year = f" ({item.year_or_date})" if item.year_or_date else ""
-    identifier = f" · {item.doi or item.external_id}" if (item.doi or item.external_id) else ""
+    clean_identifier = _clean_source_identifier(item)
+    identifier = f" · {clean_identifier}" if clean_identifier else ""
     venue = item.journal_or_venue or item.source_name
     return f"{item.title}{year} · {venue}{identifier}"
+
+
+def _clean_source_identifier(item: ExternalEvidenceItem) -> str:
+    if item.doi:
+        return item.doi
+    external_id = item.external_id or ""
+    if item.source_type == "pubmed" and external_id:
+        return f"PMID {external_id}"
+    if item.source_type == "clinical_trials" and external_id:
+        return external_id
+    return ""
+
+
+def _labelize_snake(value: str) -> str:
+    return value.replace("_", " ").strip().title()
+
+
+def _evidence_role_for_tier(evidence_tier: str) -> str:
+    if evidence_tier == "human_evidence":
+        return "Direct or contextual human evidence"
+    if evidence_tier == "animal_model_evidence":
+        return "Preclinical plausibility, not human clinical proof"
+    if evidence_tier == "in_vitro_cell_evidence":
+        return "Cell or in-vitro plausibility"
+    if evidence_tier == "mechanism_evidence":
+        return "Mechanism plausibility, not clinical validation"
+    if evidence_tier == "imaging_dataset_evidence":
+        return "Dataset reuse or benchmarking opportunity"
+    return "Speculative but testable hypothesis"
+
+
+def _evidence_summary(
+    *,
+    source_labels: list[dict[str, Any]],
+    evidence_strength: str,
+    evidence_tier: str,
+    species_context: str,
+) -> str:
+    if not source_labels:
+        return (
+            "No backend-validated source was linked to this claim. Treat it as a hypothesis "
+            "or research gap until evidence is returned."
+        )
+    tier_label = _labelize_snake(evidence_tier)
+    species_label = _labelize_snake(species_context)
+    return (
+        f"{len(source_labels)} backend-validated source(s); strength={evidence_strength}; "
+        f"tier={tier_label}; context={species_label}."
+    )
+
+
+def _critic_assessment_for_evidence_row(
+    *,
+    claim: str,
+    source_count: int,
+    evidence_strength: str,
+    evidence_tier: str,
+    species_context: str,
+    gap: str,
+) -> dict[str, str]:
+    adjusted_strength = evidence_strength
+    if source_count == 0:
+        adjusted_strength = "weak"
+        return {
+            "support_classification": "unsupported_testable_gap",
+            "overclaiming_risk": "high",
+            "adjusted_evidence_strength": adjusted_strength,
+            "critic_assessment": (
+                "No backend-validated source supports this row. It should be treated as a "
+                "testable gap or hypothesis, not established evidence."
+            ),
+            "recommended_reframe": "Frame as a falsifiable research gap requiring direct evidence.",
+        }
+    if evidence_tier == "human_evidence":
+        risk = "low" if evidence_strength in {"strong", "high"} and gap else "moderate"
+        return {
+            "support_classification": "direct_or_contextual_human_support",
+            "overclaiming_risk": risk,
+            "adjusted_evidence_strength": adjusted_strength,
+            "critic_assessment": (
+                "Human evidence is linked, but the claim still needs attention to population, "
+                "endpoint, and study-design match."
+            ),
+            "recommended_reframe": "Keep the claim tied to the exact population, outcome, and evidence type.",
+        }
+    if evidence_strength in {"strong", "high"}:
+        adjusted_strength = "indirect"
+    if evidence_tier == "animal_model_evidence":
+        return {
+            "support_classification": "preclinical_support",
+            "overclaiming_risk": "moderate",
+            "adjusted_evidence_strength": adjusted_strength,
+            "critic_assessment": (
+                "Animal evidence supports translational plausibility but does not prove human "
+                "clinical performance."
+            ),
+            "recommended_reframe": "State this as preclinical plausibility requiring human validation.",
+        }
+    if evidence_tier == "in_vitro_cell_evidence":
+        return {
+            "support_classification": "cell_or_in_vitro_support",
+            "overclaiming_risk": "moderate",
+            "adjusted_evidence_strength": adjusted_strength,
+            "critic_assessment": (
+                "Cell or in-vitro evidence supports mechanism plausibility, not patient-level inference."
+            ),
+            "recommended_reframe": "Use as mechanistic rationale and specify the needed clinical bridge.",
+        }
+    if evidence_tier == "imaging_dataset_evidence":
+        return {
+            "support_classification": "dataset_reuse_opportunity",
+            "overclaiming_risk": "moderate",
+            "adjusted_evidence_strength": adjusted_strength,
+            "critic_assessment": (
+                "Imaging dataset evidence supports reuse, benchmarking, or feasibility; it is not "
+                "local diagnostic validation."
+            ),
+            "recommended_reframe": "Frame as a dataset opportunity and define the validation cohort needed.",
+        }
+    if species_context in {"mouse", "rat", "cell"}:
+        adjusted_strength = "indirect"
+    mechanism_language = "mechanistic" if "mechanism" in claim.lower() else "biological"
+    return {
+        "support_classification": "mechanism_support",
+        "overclaiming_risk": "moderate",
+        "adjusted_evidence_strength": adjusted_strength,
+        "critic_assessment": (
+            f"The row has {mechanism_language} support, but it remains indirect until tested in "
+            "the proposed population and data modality."
+        ),
+        "recommended_reframe": "Describe as plausible mechanism support, not direct clinical proof.",
+    }
 
 
 def _normalize_execution_hypothesis(
@@ -2462,6 +2669,29 @@ def _normalize_named_text_fields(
         for key in keys
         if str(source.get(key) or fallback.get(key) or "").strip()
     }
+
+
+def _normalize_adaptive_sections(value: Any) -> list[dict[str, Any]]:
+    sections = value if isinstance(value, list) else []
+    normalized: list[dict[str, Any]] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        title = str(section.get("title") or "").strip()
+        if not title:
+            continue
+        content = section.get("content")
+        if content in (None, "", [], {}):
+            continue
+        normalized.append(
+            {
+                "title": title[:120],
+                "intent": str(section.get("intent") or "research_reasoning").strip()[:80],
+                "layout": str(section.get("layout") or "narrative").strip()[:40],
+                "content": content,
+            }
+        )
+    return normalized[:8]
 
 
 def _rigor_fallback(
@@ -3818,11 +4048,18 @@ def render_discovery_markdown(output: dict[str, Any]) -> str:
                     "- Scores: "
                     f"novelty {hypothesis.get('novelty_score', '')}, "
                     f"impact {hypothesis.get('impact_score', '')}, "
-                    f"feasibility {hypothesis.get('feasibility_score', '')}"
+                    f"feasibility {hypothesis.get('feasibility_score', '')}, "
+                    f"testability {hypothesis.get('testability_score', '')}, "
+                    f"Dasman fit {hypothesis.get('dasman_fit_score', '')}"
                 ),
                 f"- Novelty reason: {hypothesis.get('novelty_reason', '')}",
                 f"- Impact reason: {hypothesis.get('impact_reason', '')}",
                 f"- Feasibility reason: {hypothesis.get('feasibility_reason', '')}",
+                f"- Testability reason: {hypothesis.get('testability_reason', '')}",
+                f"- Dasman fit reason: {hypothesis.get('dasman_fit_reason', '')}",
+                f"- Falsification test: {hypothesis.get('falsification_test', '')}",
+                f"- Validation path: {hypothesis.get('validation_path', '')}",
+                f"- Minimum viable dataset: {hypothesis.get('minimum_viable_dataset', '')}",
                 f"- Evidence strength: {hypothesis.get('evidence_strength', '')}",
                 f"- Evidence reason: {hypothesis.get('evidence_reason', '')}",
                 (

@@ -19,6 +19,7 @@ import {
   clearAuth,
   getAccessToken,
   streamAgentRun,
+  streamConversationAnswer,
 } from "@/lib/api";
 
 import { ChatComposer } from "./chat-composer";
@@ -89,7 +90,9 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [pendingAssistantLabel, setPendingAssistantLabel] = useState<string | null>(null);
+  const [streamingAssistantContent, setStreamingAssistantContent] = useState("");
   const [localTurns, setLocalTurns] = useState<LocalTurn[]>([]);
   const [runError, setRunError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -229,7 +232,7 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [messages, pendingPrompt, localTurns, running]);
+  }, [messages, pendingPrompt, streamingAssistantContent, localTurns, running]);
 
   useEffect(() => {
     const hash = window.location.hash.slice(1);
@@ -244,24 +247,27 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       return;
     }
 
+    const submittedAttachments = nextAttachments;
     setRunError(null);
     setRunning(true);
     setPendingPrompt(prompt);
+    setPendingAttachments(submittedAttachments);
     setPendingAssistantLabel(activeTool === "auto" ? "Routing your question…" : "Preparing tool run…");
+    setStreamingAssistantContent("");
     setStreamEvents([]);
     setRightPanelTab("activity");
+    setNextAttachments([]);
 
     try {
       const threadId = await ensureCurrentThread(token);
       if (!threadId) {
         throw new Error("Could not start a chat thread.");
       }
-      const routing = await routeIntent({ prompt, token, threadId });
-      if (!routing.suggested_run) {
-        if (routing.intent === "conversational_answer") {
+      const routing = await routeIntent({ prompt, token, threadId, attachments: submittedAttachments });
+      if (!routing.should_start_agent_run || !routing.suggested_run) {
+        if (routing.intent === "conversational_answer" || routing.execution_timing === "answer_now") {
           setPendingAssistantLabel("Answering…");
-          await runConversationalAnswer({ prompt, token, threadId });
-          setNextAttachments([]);
+          await runConversationalAnswer({ prompt, token, threadId, attachments: submittedAttachments });
           return;
         }
         setLocalTurns((current) => [
@@ -281,15 +287,19 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
       const label = MODE_LABEL[routing.suggested_run.mode] ?? "workflow";
       setPendingAssistantLabel(`Running ${label}…`);
       await runAgentWorkflow({ token, suggestedRun: routing.suggested_run, threadId });
-      setNextAttachments([]);
     } catch (err) {
+      if (submittedAttachments.length) {
+        setNextAttachments((current) => dedupeAttachments([...submittedAttachments, ...current]));
+      }
       setRunError(
         err instanceof Error ? err.message : "Could not route or start the workflow",
       );
     } finally {
       setRunning(false);
       setPendingPrompt(null);
+      setPendingAttachments([]);
       setPendingAssistantLabel(null);
+      setStreamingAssistantContent("");
       setActiveTool("auto");
     }
   }
@@ -298,12 +308,14 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     prompt,
     token,
     threadId,
+    attachments,
   }: {
     prompt: string;
     token: string;
     threadId: string;
+    attachments: ChatAttachment[];
   }) {
-    const attached = attachmentPayload(nextAttachments);
+    const attached = attachmentPayload(attachments);
     if (activeTool !== "auto") {
       const mode = TOOL_TO_MODE[activeTool];
       return await apiRequest<IntentClassifyResponse>("/api/intent/classify", {
@@ -362,23 +374,31 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     prompt,
     token,
     threadId,
+    attachments,
   }: {
     prompt: string;
     token: string;
     threadId: string;
+    attachments: ChatAttachment[];
   }) {
-    await apiRequest<{ message: Message }>(
-      `/api/workspaces/${workspaceId}/conversation/answer`,
-      {
-        method: "POST",
-        token,
-        body: JSON.stringify({
-          prompt,
-          attached: attachmentPayload(nextAttachments),
-          chat_thread_id: threadId,
-        }),
+    await streamConversationAnswer({
+      workspaceId,
+      token,
+      body: {
+        prompt,
+        attached: attachmentPayload(attachments),
+        chat_thread_id: threadId,
       },
-    );
+      onEvent: (eventName, data) => {
+        if (eventName === "answer.delta" && typeof data.delta === "string") {
+          setPendingAssistantLabel("Answering…");
+          setStreamingAssistantContent((current) => current + data.delta);
+        }
+        if (eventName === "answer.error" && typeof data.error === "string") {
+          setRunError(data.error);
+        }
+      },
+    });
     await refreshThreads(token);
     await loadMessages();
   }
@@ -393,12 +413,13 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     threadId: string;
   }) {
     if (!suggestedRun) return;
+    const runAsync = !isDesktopRuntime();
     const asyncSuggestedRun = {
       ...suggestedRun,
       chat_thread_id: threadId,
       options: {
         ...(suggestedRun.options ?? {}),
-        async_execution: true,
+        async_execution: runAsync,
       },
     };
     const response = await apiRequest<{ agent_run: AgentRun }>(
@@ -413,11 +434,13 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     await refreshThreads(token);
     await loadMessages();
 
-    await streamAgentRun(response.agent_run.id, token, (eventName, data) => {
-      const label = streamEventLabel(eventName, data);
-      setPendingAssistantLabel(label);
-      setStreamEvents((current) => [...current, label]);
-    });
+    if (runAsync) {
+      await streamAgentRun(response.agent_run.id, token, (eventName, data) => {
+        const label = streamEventLabel(eventName, data);
+        setPendingAssistantLabel(label);
+        setStreamEvents((current) => [...current, label]);
+      });
+    }
 
     const finalResponse = await apiRequest<{ agent_run: AgentRun }>(
       `/api/agent-runs/${response.agent_run.id}`,
@@ -432,10 +455,17 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
     }
   }
 
+  const pendingPromptIsPersisted = Boolean(
+    pendingPrompt &&
+      messages?.some(
+        (message) => message.role === "user" && message.content_md.trim() === pendingPrompt.trim(),
+      ),
+  );
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <div ref={scrollRef} className="flex-1 overflow-y-auto bg-canvas">
-        <div className="mx-auto max-w-3xl px-6 py-8">
+        <div className="mx-auto max-w-4xl px-8 py-10">
           {messages === null ? (
             <ChatLoading />
           ) : loadError ? (
@@ -458,8 +488,19 @@ export function ResearchChat({ workspaceId }: { workspaceId: string }) {
               ))}
               {pendingPrompt ? (
                 <>
-                  <ChatMessage message={{ role: "user", content_md: pendingPrompt }} />
-                  <PendingAssistantMessage label={pendingAssistantLabel ?? "Working…"} />
+                  {!pendingPromptIsPersisted ? (
+                    <ChatMessage
+                      message={{
+                        role: "user",
+                        content_md: pendingPrompt,
+                        attachments: pendingAttachments,
+                      }}
+                    />
+                  ) : null}
+                  <PendingAssistantMessage
+                    label={pendingAssistantLabel ?? "Working…"}
+                    content={streamingAssistantContent}
+                  />
                 </>
               ) : null}
               {runError ? (
@@ -652,6 +693,13 @@ function dedupeAttachments(attachments: ChatAttachment[]) {
   });
 }
 
+function isDesktopRuntime() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return Boolean((window as Window & { dasmanDesktop?: unknown }).dasmanDesktop);
+}
+
 function ChatLoading() {
   return (
     <div className="space-y-6">
@@ -663,15 +711,54 @@ function ChatLoading() {
 }
 
 function ChatEmpty() {
+  const starters = [
+    {
+      label: "Explore",
+      prompt: "Find an underexplored diabetes research direction for Kuwait.",
+    },
+    {
+      label: "Critique",
+      prompt: "Stress-test this hypothesis before I turn it into a study.",
+    },
+    {
+      label: "Design",
+      prompt: "Turn a research idea into an execution-ready protocol.",
+    },
+  ];
   return (
-    <div className="py-16 text-center">
-      <h1 className="text-2xl font-semibold text-text">
-        Start a research conversation
-      </h1>
-      <p className="mt-3 text-sm text-text-secondary">
-        Type naturally. The workstation will route your request to the best available
-        research workflow, or ask a short clarification if it is not sure.
-      </p>
+    <div className="py-20">
+      <div className="mx-auto max-w-2xl">
+        <p className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">
+          Diabetes AI Scientist
+        </p>
+        <h1 className="mt-4 text-4xl font-semibold tracking-[-0.03em] text-text">
+          What should we investigate?
+        </h1>
+        <p className="mt-4 max-w-xl text-[15px] leading-7 text-text-secondary">
+          Ask naturally. The workspace can answer directly, critique the idea first, or route
+          the request into a structured research workflow when the question deserves it.
+        </p>
+        <div className="mt-8 grid gap-3 md:grid-cols-3">
+          {starters.map((starter) => (
+            <div
+              key={starter.label}
+              className="rounded-3xl border border-line bg-card p-4 text-left shadow-sm"
+            >
+              <p className="text-sm font-semibold text-text">{starter.label}</p>
+              <p className="mt-2 text-sm leading-6 text-text-secondary">{starter.prompt}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-8 rounded-3xl border border-line bg-surface/70 p-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">
+            Good first prompt
+          </p>
+          <p className="mt-2 text-sm leading-6 text-text-secondary">
+            “Find a Kuwait-relevant Ramadan diabetes hypothesis that connects CGM variability,
+            retinal imaging, and realistic Dasman data availability.”
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

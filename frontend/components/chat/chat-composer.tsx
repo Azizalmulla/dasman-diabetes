@@ -53,22 +53,22 @@ export function ChatComposer({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="border-t border-line bg-canvas px-4 py-3">
-      <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-line bg-card focus-within:border-text">
+    <form onSubmit={handleSubmit} className="border-t border-line bg-canvas/95 px-6 py-4">
+      <div className="mx-auto max-w-4xl">
+        <div className="rounded-3xl border border-line bg-card shadow-sm transition-shadow focus-within:shadow-md">
           {attachments?.length ? (
             <div className="flex flex-wrap gap-2 border-b border-divider px-3 py-2">
               {attachments.map((attachment) => (
                 <span
                   key={`${attachment.kind}-${attachment.file_id}`}
-                  className="flex max-w-full items-center gap-2 rounded-sm border border-line bg-surface px-2 py-1 text-xs text-text-secondary"
+                  className="flex max-w-full items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-text-secondary"
                 >
                   <span className="truncate">
                     {attachment.kind}: {attachment.label}
@@ -93,10 +93,10 @@ export function ChatComposer({
             onKeyDown={handleKeyDown}
             placeholder="Ask a research question…"
             rows={3}
-            className="block w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-relaxed text-text placeholder:text-text-placeholder focus:outline-none"
+            className="block w-full resize-none bg-transparent px-5 py-4 text-[15px] leading-relaxed text-text placeholder:text-text-placeholder focus:outline-none"
             disabled={disabled}
           />
-          <div className="flex items-center justify-between gap-2 border-t border-divider px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2 border-t border-divider px-3 py-2.5">
             <div className="flex items-center gap-2">
               <ToolPicker />
               <input
@@ -116,7 +116,7 @@ export function ChatComposer({
               />
               <label
                 htmlFor={inputId}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-xs text-text hover:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
+                className="flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text transition-colors hover:bg-surface aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
                 aria-disabled={disabled || uploading}
                 title="Attach files"
               >
@@ -126,12 +126,12 @@ export function ChatComposer({
             </div>
             <div className="flex items-center gap-2">
               <span className="hidden text-xs text-text-muted sm:inline">
-                ⌘ + Enter to send
+                Enter to send · Shift + Enter for newline
               </span>
               <button
                 type="submit"
                 disabled={disabled || !value.trim()}
-                className="flex size-8 items-center justify-center rounded-full border border-line bg-card text-lg leading-none text-text transition-colors hover:border-text hover:bg-surface-2 disabled:cursor-not-allowed disabled:border-divider disabled:text-text-muted disabled:opacity-50"
+                className="flex size-9 items-center justify-center rounded-full bg-accent text-lg leading-none text-accent-foreground shadow-sm transition-colors hover:bg-[#607a8b] disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-muted disabled:opacity-70"
                 aria-label={disabled ? "Running" : "Send message"}
               >
                 {disabled ? "·" : "↑"}

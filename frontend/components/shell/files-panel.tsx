@@ -83,7 +83,7 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
   );
 
   if (!workspaceId) {
-    return <p className="text-sm text-text-secondary">Open a workspace to see uploaded files.</p>;
+    return <p className="text-sm text-text-secondary">Open a workspace to see files.</p>;
   }
 
   if (loading) {
@@ -97,7 +97,7 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
   if (sortedItems.length === 0) {
     return (
       <p className="text-sm text-text-secondary">
-        Attach or upload datasets, images, PDFs, and documents to see them here.
+        Uploaded datasets, images, PDFs, and documents will appear here. Select a file to attach it to your next message.
       </p>
     );
   }
@@ -124,7 +124,7 @@ export function FilesPanel({ workspaceId }: { workspaceId?: string }) {
               </span>
             </div>
             <p className="mt-1 text-xs text-text-muted">
-              {formatBytes(item.size_bytes)} · click to attach to next message
+              {formatBytes(item.size_bytes)} · {selected ? "ready for next message" : "select for next message"}
             </p>
           </button>
         );

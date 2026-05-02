@@ -71,7 +71,7 @@ export function ResearchBrainPanel({
   if (!state?.has_memory) {
     return (
       <div className="space-y-3">
-        <PanelSection title="Research Brain">
+        <PanelSection title="Workspace Memory">
           <p className="text-sm text-text-secondary">
             Run Discovery Lab or another workflow to build workspace-scoped research memory.
           </p>
@@ -98,45 +98,19 @@ export function ResearchBrainPanel({
 
   return (
     <div className="space-y-4">
-      <PanelSection title="Current Objective">
+      <PanelSection title="Current Objective" featured>
         <p className="text-sm leading-relaxed text-text-secondary">
           {state.current_research_goal || "No objective captured yet."}
         </p>
       </PanelSection>
 
-      <PanelSection title="Strongest Hypothesis">
+      <PanelSection title="Strongest Direction">
         <p className="text-sm font-medium leading-relaxed text-text">
           {strongestHypothesis || "No strongest hypothesis captured yet."}
         </p>
         {rationale ? (
           <p className="mt-2 text-sm leading-relaxed text-text-secondary">{rationale}</p>
         ) : null}
-      </PanelSection>
-
-      <PanelSection title="Mechanisms / Open Targets">
-        <CompactList
-          items={[
-            ...objectListToStrings(state.mechanisms, ["mechanism", "source"]),
-            ...objectListToStrings(valueAsList(evidence.open_targets), ["title", "external_id"]),
-          ]}
-          empty="No mechanisms or Open Targets captured yet."
-        />
-      </PanelSection>
-
-      <PanelSection title="Evidence Map">
-        <CompactList
-          items={[
-            ...objectListToStrings(valueAsList(evidence.supporting_claims), [
-              "claim",
-              "confidence",
-            ]),
-            ...objectListToStrings(valueAsList(evidence.limitations_or_weak_evidence), [
-              "gap",
-              "why_it_matters",
-            ]),
-          ]}
-          empty="No evidence map captured yet."
-        />
       </PanelSection>
 
       <PanelSection title="Evidence Gaps">
@@ -168,14 +142,14 @@ export function ResearchBrainPanel({
       </PanelSection>
 
       <PanelSection title="Workspace Counts">
-        <div className="space-y-2 text-xs text-text-secondary">
-          <p>{countLabel(valueAsList(evidence.sources).length, "source")}</p>
-          <p>{countLabel(numberCount(liveCounts.runs), "run")}</p>
-          <p>{countLabel(numberCount(liveCounts.reports), "report")}</p>
-          <p>{countLabel(numberCount(liveCounts.files), "file")}</p>
-          <p>{countLabel(numberCount(liveCounts.datasets), "dataset")}</p>
-          <p>{countLabel(numberCount(liveCounts.images), "image")}</p>
-        </div>
+        <MemoryGrid
+          items={[
+            ["Sources", countLabel(valueAsList(evidence.sources).length, "source")],
+            ["Runs", countLabel(numberCount(liveCounts.runs), "run")],
+            ["Files", countLabel(numberCount(liveCounts.files), "file")],
+            ["Datasets", countLabel(numberCount(liveCounts.datasets), "dataset")],
+          ]}
+        />
       </PanelSection>
 
       <SafetyNote updatedAt={state.updated_at} />
@@ -183,12 +157,43 @@ export function ResearchBrainPanel({
   );
 }
 
-function PanelSection({ title, children }: { title: string; children: ReactNode }) {
+function PanelSection({
+  title,
+  children,
+  featured = false,
+}: {
+  title: string;
+  children: ReactNode;
+  featured?: boolean;
+}) {
   return (
-    <section className="rounded-lg border border-line bg-card p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{title}</h3>
+    <section
+      className={
+        featured
+          ? "rounded-3xl border border-line bg-card p-4 shadow-sm"
+          : "rounded-2xl border border-line bg-card/90 p-3.5 shadow-sm"
+      }
+    >
+      <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-text-muted">{title}</h3>
       <div className="mt-2">{children}</div>
     </section>
+  );
+}
+
+function MemoryGrid({ items }: { items: Array<[string, string]> }) {
+  const visible = items.filter(([, value]) => value);
+  if (!visible.length) {
+    return <p className="text-sm text-text-secondary">Structured memory will appear after the next run.</p>;
+  }
+  return (
+    <div className="grid gap-2">
+      {visible.map(([label, value]) => (
+        <div key={label} className="rounded-2xl bg-surface/70 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted">{label}</p>
+          <p className="mt-1 text-sm leading-6 text-text-secondary">{value}</p>
+        </div>
+      ))}
+    </div>
   );
 }
 

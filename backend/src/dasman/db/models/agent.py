@@ -5,12 +5,12 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dasman.db.base import Base
 from dasman.db.models.enums import AgentRunMode, CreativityLevel, RunStatus, StepStatus, enum_values
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from dasman.db.types import JSONB, UUID
 
 
 class AgentRun(UUIDPrimaryKeyMixin, Base):

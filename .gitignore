@@ -17,6 +17,10 @@ out/
 coverage/
 test-results/
 *.tsbuildinfo
+desktop/dist/
+desktop/release/
+desktop/resources/
+desktop/.runtime-cache/
 
 # Environment
 .env

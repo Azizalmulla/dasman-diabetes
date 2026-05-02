@@ -294,6 +294,7 @@ def _state_payload(state: WorkspaceResearchState | None) -> dict[str, Any]:
         "evidence_map": state.evidence_map_json,
         "mechanisms": state.mechanisms_json[:8],
         "artifacts": _semantic_artifacts(state.artifacts_json),
+        "research_brain": _research_brain_payload(state.artifacts_json),
         "strongest_direction": state.strongest_direction_json,
         "open_questions": state.open_questions_json[:8],
         "next_steps": state.next_steps_json[:8],
@@ -330,6 +331,29 @@ def _semantic_artifacts(value: dict | None) -> dict[str, Any]:
         "discovery_execution_brief": list(
             artifacts.get("discovery_execution_brief") or []
         )[:4],
+    }
+
+
+def _research_brain_payload(value: dict | None) -> dict[str, Any]:
+    artifacts = value if isinstance(value, dict) else {}
+    brain = artifacts.get("research_brain") if isinstance(artifacts.get("research_brain"), dict) else {}
+    if not brain:
+        return {"version": "2.0", "has_structured_memory": False}
+    categories = [
+        "research_focus",
+        "active_hypotheses",
+        "evidence_gaps",
+        "datasets_and_modalities",
+        "population_context",
+        "methods_preferences",
+        "rejected_or_weak_ideas",
+        "promising_next_steps",
+    ]
+    return {
+        "version": brain.get("version") or "2.0",
+        "has_structured_memory": True,
+        "memory_policy": brain.get("memory_policy") or {},
+        **{category: list(brain.get(category) or [])[:8] for category in categories},
     }
 
 

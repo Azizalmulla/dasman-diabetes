@@ -4,12 +4,12 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dasman.db.base import Base
 from dasman.db.models.enums import UserStatus, enum_values
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from dasman.db.types import JSONB, UUID
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):

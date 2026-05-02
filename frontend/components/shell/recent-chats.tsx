@@ -38,7 +38,7 @@ export function RecentChats({ workspaceId }: { workspaceId?: string }) {
   return (
     <SidebarSection title="Recent chats">
       {!workspaceId || !chatThreads.length ? (
-        <p className="px-2 py-1 text-xs text-text-muted">No recent chats yet.</p>
+        <p className="px-2 py-2 text-xs leading-5 text-text-muted">No recent chats yet.</p>
       ) : (
         chatThreads.map((thread) => (
           <SidebarItem

@@ -16,7 +16,7 @@ import type { ChatAttachment } from "@/lib/api";
 import type { ToolId } from "./tools";
 
 export type ActiveTool = "auto" | ToolId;
-export type RightPanelTabId = "brain" | "evidence" | "outputs" | "files" | "activity";
+export type RightPanelTabId = "brain" | "evidence" | "files" | "activity";
 
 export type ShellContextValue = {
   activeTool: ActiveTool;

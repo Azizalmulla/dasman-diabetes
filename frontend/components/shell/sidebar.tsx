@@ -22,10 +22,10 @@ export function Sidebar({ workspaceId }: { workspaceId?: string }) {
     setStreamEvents,
   } = useShell();
   return (
-    <aside className="flex h-screen w-[260px] shrink-0 flex-col border-r border-line bg-surface">
+    <aside className="flex h-screen w-[272px] shrink-0 flex-col border-r border-line bg-surface/90">
       <WorkspaceSwitcher currentWorkspaceId={workspaceId} />
 
-      <SidebarSection>
+      <SidebarSection className="pt-4">
         <SidebarItem
           onClick={async () => {
             setActiveTool("auto");
@@ -62,7 +62,12 @@ export function Sidebar({ workspaceId }: { workspaceId?: string }) {
             }
           }}
         >
-          New research chat
+          <span className="flex items-center gap-2">
+            <span className="flex size-6 items-center justify-center rounded-full bg-accent text-xs text-accent-foreground">
+              +
+            </span>
+            New research chat
+          </span>
         </SidebarItem>
       </SidebarSection>
 

@@ -5,7 +5,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey, Index, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dasman.db.base import Base
@@ -20,6 +19,7 @@ from dasman.db.models.enums import (
     enum_values,
 )
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from dasman.db.types import JSONB, UUID
 
 
 class ChatThread(UUIDPrimaryKeyMixin, TimestampMixin, Base):

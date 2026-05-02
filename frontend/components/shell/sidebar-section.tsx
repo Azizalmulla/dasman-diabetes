@@ -14,10 +14,10 @@ export function SidebarSection({
   className?: string;
 }) {
   return (
-    <section className={cn("px-3 py-2", className)}>
+    <section className={cn("px-3 py-2.5", className)}>
       {title ? (
-        <div className="mb-1.5 flex items-center justify-between px-2">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+        <div className="mb-2 flex items-center justify-between px-2">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-text-muted">
             {title}
           </p>
           {action}
@@ -42,8 +42,10 @@ export function SidebarItem({
   trailing?: ReactNode;
 }) {
   const className = cn(
-    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm text-text hover:bg-surface-2",
-    active ? "bg-surface-2 font-medium" : "text-text-secondary hover:text-text",
+    "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm transition-colors hover:bg-card/80",
+    active
+      ? "bg-card font-medium text-text shadow-sm ring-1 ring-line"
+      : "text-text-secondary hover:text-text",
   );
   if (href) {
     return (

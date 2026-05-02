@@ -183,6 +183,13 @@ export type GeneratedHypothesis = {
   impact_reason: string;
   feasibility_score: number | string;
   feasibility_reason: string;
+  testability_score?: number | string;
+  testability_reason?: string;
+  dasman_fit_score?: number | string;
+  dasman_fit_reason?: string;
+  falsification_test?: string;
+  validation_path?: string;
+  minimum_viable_dataset?: string;
   evidence_strength: string;
   evidence_reason: string;
   supporting_source_ids: string[];
@@ -217,21 +224,39 @@ export type DiscoveryExecutionEvidenceSource = {
   journal_or_source: string;
   pmid_doi_nct: string;
   source_type: SourceType;
+  source_type_label?: string;
   evidence_tier: EvidenceTier;
+  evidence_tier_label?: string;
   species_context: SpeciesContext;
+  species_context_label?: string;
+  translation_limitation?: string;
+  dataset_reuse_opportunity?: string;
+  imaging_source_type?: string;
   what_it_supports: string;
 };
 
 export type DiscoveryExecutionBrief = {
+  brief_type?: string;
+  key_takeaway?: string;
   research_thesis: string;
   dasman_gcc_relevance: string;
   evidence_map: Array<{
     claim: string;
     supporting_source_ids: string[];
     supporting_sources: DiscoveryExecutionEvidenceSource[];
+    source_count?: number;
     evidence_strength: string;
+    original_evidence_strength?: string;
     evidence_tier: EvidenceTier | "speculative_testable_hypothesis";
+    evidence_tier_label?: string;
     species_context: SpeciesContext;
+    species_context_label?: string;
+    evidence_role?: string;
+    evidence_summary?: string;
+    support_classification?: string;
+    overclaiming_risk?: string;
+    critic_assessment?: string;
+    recommended_reframe?: string;
     gap: string;
     how_this_study_fills_the_gap: string;
   }>;
@@ -248,6 +273,13 @@ export type DiscoveryExecutionBrief = {
   scientific_rigor_panel: Record<string, string>;
   clinical_translation_pathway: Record<string, string>;
   execution_roadmap: Record<string, string>;
+  dasman_feasibility?: Record<string, string>;
+  adaptive_sections?: Array<{
+    title: string;
+    intent: string;
+    layout: "narrative" | "bullets" | "field_grid" | string;
+    content: string | string[] | Record<string, string>;
+  }>;
   limitations: string[];
   exportable_outputs: string[];
 };
@@ -255,6 +287,8 @@ export type DiscoveryExecutionBrief = {
 export type DiscoveryFinalOutput = {
   evidence_status: string;
   discovery_execution_brief?: DiscoveryExecutionBrief;
+  brief_type?: string;
+  key_takeaway?: string;
   research_thesis?: string;
   dasman_gcc_relevance?: string;
   evidence_map?: DiscoveryExecutionBrief["evidence_map"];
@@ -267,6 +301,8 @@ export type DiscoveryFinalOutput = {
   scientific_rigor_panel?: Record<string, string>;
   clinical_translation_pathway?: Record<string, string>;
   execution_roadmap?: Record<string, string>;
+  dasman_feasibility?: Record<string, string>;
+  adaptive_sections?: DiscoveryExecutionBrief["adaptive_sections"];
   limitations?: string[];
   exportable_outputs?: string[];
   evidence_backed_claims: EvidenceBackedClaim[];
@@ -629,6 +665,7 @@ export type WorkspaceResearchBrain = {
     evidence_map?: Record<string, unknown>;
     mechanisms?: Array<Record<string, unknown>>;
     artifacts?: Record<string, unknown>;
+    research_brain?: Record<string, unknown>;
     strongest_direction?: Record<string, unknown>;
     open_questions?: Array<Record<string, unknown>>;
     next_steps?: string[];
@@ -667,6 +704,10 @@ export type IntentClassifyResponse = {
   intent: Exclude<IntentTool, "auto">;
   confidence: IntentConfidence;
   rationale: string;
+  execution_timing: string;
+  should_start_agent_run: boolean;
+  user_requested_no_full_workflow: boolean;
+  response_style: Record<string, unknown>;
   missing_inputs: string[];
   clarification_question: string | null;
   suggested_run: IntentRunRequest | null;
@@ -696,6 +737,7 @@ export type ChatAttachment = {
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const DEFAULT_ERROR_MESSAGE = "Request failed. Please try again.";
+let refreshInFlight: Promise<AuthTokens | null> | null = null;
 
 function safeErrorMessage(payload: unknown, fallback = DEFAULT_ERROR_MESSAGE) {
   if (!payload || typeof payload !== "object") {
@@ -735,10 +777,19 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit & { token?: string } = {},
 ): Promise<T> {
+  const response = await fetchJsonWithAuthRetry(path, options);
+  return response as T;
+}
+
+async function fetchJsonWithAuthRetry(
+  path: string,
+  options: RequestInit & { token?: string } = {},
+): Promise<unknown> {
   const headers = new Headers(options.headers);
   headers.set("content-type", "application/json");
-  if (options.token) {
-    headers.set("authorization", `Bearer ${options.token}`);
+  const token = getCurrentAccessToken(options.token);
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -747,11 +798,18 @@ export async function apiRequest<T>(
   });
   const data = await response.json().catch(() => ({}));
 
+  if (response.status === 401 && shouldAttemptRefresh(path)) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.access_token) {
+      return fetchJsonWithAuthRetry(path, { ...options, token: refreshed.access_token });
+    }
+  }
+
   if (!response.ok) {
     throw new Error(safeErrorMessage(data));
   }
 
-  return data as T;
+  return data;
 }
 
 export async function apiUpload<T>(
@@ -759,11 +817,21 @@ export async function apiUpload<T>(
   file: File,
   options: { token?: string } = {},
 ): Promise<T> {
+  return uploadWithAuthRetry<T>(path, file, options);
+}
+
+async function uploadWithAuthRetry<T>(
+  path: string,
+  file: File,
+  options: { token?: string } = {},
+  didRefresh = false,
+): Promise<T> {
   const body = new FormData();
   body.set("upload", file);
   const headers = new Headers();
-  if (options.token) {
-    headers.set("authorization", `Bearer ${options.token}`);
+  const token = getCurrentAccessToken(options.token);
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
   }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
@@ -771,6 +839,12 @@ export async function apiUpload<T>(
     body,
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && !didRefresh) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.access_token) {
+      return uploadWithAuthRetry<T>(path, file, { token: refreshed.access_token }, true);
+    }
+  }
   if (!response.ok) {
     throw new Error(safeErrorMessage(data));
   }
@@ -795,14 +869,67 @@ export function getRefreshToken() {
   return window.localStorage.getItem("refresh_token");
 }
 
+function getCurrentAccessToken(fallback?: string) {
+  if (typeof window === "undefined") {
+    return fallback;
+  }
+  return window.localStorage.getItem("access_token") ?? fallback;
+}
+
+function shouldAttemptRefresh(path: string) {
+  return !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/refresh");
+}
+
+async function refreshAccessToken() {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    clearAuth();
+    return null;
+  }
+  refreshInFlight ??= fetch(`${API_BASE_URL}/api/auth/refresh`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  })
+    .then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        clearAuth();
+        return null;
+      }
+      const tokens = data as AuthTokens;
+      saveAuth(tokens);
+      return tokens;
+    })
+    .catch(() => {
+      clearAuth();
+      return null;
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
+}
+
 export async function streamAgentRun(
   agentRunId: string,
   token: string,
   onEvent: (eventName: string, data: Record<string, unknown>) => void,
 ) {
-  const response = await fetch(`${API_BASE_URL}/api/agent-runs/${agentRunId}/stream`, {
-    headers: { authorization: `Bearer ${token}` },
+  let response = await fetch(`${API_BASE_URL}/api/agent-runs/${agentRunId}/stream`, {
+    headers: { authorization: `Bearer ${getCurrentAccessToken(token)}` },
   });
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.access_token) {
+      response = await fetch(`${API_BASE_URL}/api/agent-runs/${agentRunId}/stream`, {
+        headers: { authorization: `Bearer ${refreshed.access_token}` },
+      });
+    }
+  }
 
   if (!response.ok || !response.body) {
     throw new Error("Could not open agent-run stream");
@@ -832,6 +959,77 @@ export async function streamAgentRun(
       const eventName = eventLine.replace("event: ", "");
       const parsedData = JSON.parse(dataLine.replace("data: ", "")) as Record<string, unknown>;
       onEvent(eventName, safeStreamData(eventName, parsedData));
+    }
+  }
+}
+
+export async function streamConversationAnswer({
+  workspaceId,
+  token,
+  body,
+  onEvent,
+}: {
+  workspaceId: string;
+  token: string;
+  body: Record<string, unknown>;
+  onEvent: (eventName: string, data: Record<string, unknown>) => void;
+}) {
+  let response = await fetch(
+    `${API_BASE_URL}/api/workspaces/${workspaceId}/conversation/answer/stream`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${getCurrentAccessToken(token)}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.access_token) {
+      response = await fetch(
+        `${API_BASE_URL}/api/workspaces/${workspaceId}/conversation/answer/stream`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${refreshed.access_token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+    }
+  }
+
+  if (!response.ok || !response.body) {
+    throw new Error("Could not open conversational answer stream");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+
+    for (const chunk of chunks) {
+      const eventLine = chunk.split("\n").find((line) => line.startsWith("event: "));
+      const dataLine = chunk.split("\n").find((line) => line.startsWith("data: "));
+      if (!eventLine || !dataLine) {
+        continue;
+      }
+
+      const eventName = eventLine.replace("event: ", "");
+      const parsedData = JSON.parse(dataLine.replace("data: ", "")) as Record<string, unknown>;
+      onEvent(eventName, parsedData);
     }
   }
 }

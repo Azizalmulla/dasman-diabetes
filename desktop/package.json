@@ -1,0 +1,66 @@
+{
+  "name": "dasman-diabetes-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows desktop shell for the Dasman Diabetes AI Scientist Workstation.",
+  "main": "src/main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "prepare:icon": "node scripts/prepare-icon.cjs",
+    "prepare:desktop-env": "node scripts/prepare-desktop-env.cjs",
+    "prepare:frontend": "node scripts/prepare-frontend.cjs",
+    "prepare:backend": "node scripts/prepare-backend.cjs",
+    "prepare:backend-runtime:win": "node scripts/prepare-win-python-runtime.cjs",
+    "prepare:backend-runtime:mac:arm64": "node scripts/prepare-mac-python-runtime.cjs arm64",
+    "prepare:backend-runtime:mac:x64": "node scripts/prepare-mac-python-runtime.cjs x64",
+    "build:frontend": "npm --prefix ../frontend run build && npm run prepare:frontend",
+    "prepare:app": "npm run build:frontend && npm run prepare:backend && npm run prepare:desktop-env",
+    "prepare:app:win": "npm run prepare:app && npm run prepare:backend-runtime:win",
+    "prepare:app:mac:arm64": "npm run prepare:app && npm run prepare:backend-runtime:mac:arm64",
+    "prepare:app:mac:x64": "npm run prepare:app && npm run prepare:backend-runtime:mac:x64",
+    "dist:mac:arm64": "electron-builder --mac dmg --arm64",
+    "dist:mac:x64": "electron-builder --mac dmg --x64",
+    "dist:win": "electron-builder --win --x64",
+    "pack:win": "electron-builder --win --x64 --dir"
+  },
+  "build": {
+    "appId": "com.dasman.diabetes.workstation",
+    "productName": "Dasman Diabetes AI Scientist",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "build/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "."
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  }
+}

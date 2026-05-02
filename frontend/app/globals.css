@@ -1,37 +1,37 @@
 @import "tailwindcss";
 
 /*
-  Diabetes AI Scientist Workstation — light design tokens.
-  White / soft grey / black. No gradients, no neon, no per-module color.
+  Diabetes AI Scientist Workstation — calm editorial research interface.
+  Warm canvas, restrained ink, and semantic accents. No neon or gimmicky effects.
   Tailwind v4: tokens are exposed as CSS variables and as utilities
   via @theme so we can write text-primary, bg-surface, border-line, etc.
 */
 
 @theme {
-  --color-canvas: #ffffff;
-  --color-surface: #fafafa;
-  --color-surface-2: #f5f5f5;
+  --color-canvas: #f7f1e6;
+  --color-surface: #f1e7d8;
+  --color-surface-2: #e8dcc9;
   --color-card: #ffffff;
-  --color-line: #e5e5e5;
-  --color-divider: #eeeeee;
+  --color-line: #e5d8c7;
+  --color-divider: #eee3d3;
 
-  --color-text: #111111;
-  --color-text-secondary: #555555;
-  --color-text-muted: #8a8a8a;
-  --color-text-placeholder: #9a9a9a;
+  --color-text: #1f1a16;
+  --color-text-secondary: #6f6258;
+  --color-text-muted: #9a8b7c;
+  --color-text-placeholder: #a99b8d;
 
-  --color-accent: #111111;
+  --color-accent: #6d8798;
   --color-accent-foreground: #ffffff;
 
-  --color-success: #1f6f43;
-  --color-warning: #8a6a00;
-  --color-danger: #9b1c1c;
+  --color-success: #27724a;
+  --color-warning: #a46f19;
+  --color-danger: #a23a2b;
 
-  --color-focus-ring: rgba(17, 17, 17, 0.2);
+  --color-focus-ring: rgba(109, 135, 152, 0.28);
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
 
   --font-sans:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
@@ -101,7 +101,7 @@ textarea::placeholder {
 
 /* Selection: subtle, no brand color. */
 ::selection {
-  background-color: #ebebeb;
+  background-color: #dfeee8;
   color: var(--color-text);
 }
 

@@ -12,6 +12,7 @@ WORKER_DEV_STAMP := $(VENV)/.worker-dev-installed
 	backend-lint backend-format backend-format-check \
 	worker-dev-install worker-test worker-lint worker-format \
 	frontend-lint frontend-build frontend-format \
+	desktop-install desktop-dev desktop-pack-win \
 	test lint format-check docker-config check
 
 up:
@@ -91,6 +92,15 @@ frontend-build:
 
 frontend-format:
 	cd frontend && npm run format
+
+desktop-install:
+	cd desktop && npm install
+
+desktop-dev:
+	cd desktop && npm run dev
+
+desktop-pack-win:
+	cd desktop && npm run pack:win
 
 test: backend-test worker-test
 

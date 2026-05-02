@@ -83,6 +83,10 @@ export function DiscoveryExecutionBrief({ output }: { output: JsonMap }) {
       content: <FieldGrid value={record(brief.execution_roadmap)} />,
     },
     {
+      title: "Dasman Feasibility",
+      content: <FieldGrid value={record(brief.dasman_feasibility)} />,
+    },
+    {
       title: "Limitations",
       content: <PlainList items={list(brief.limitations)} />,
     },
@@ -101,6 +105,11 @@ export function DiscoveryExecutionBrief({ output }: { output: JsonMap }) {
         <h2 className="mt-2 text-2xl font-semibold leading-tight text-text">
           {shortTitle(title)}
         </h2>
+        {text(brief.key_takeaway) ? (
+          <p className="mt-3 text-[15px] leading-7 text-text-secondary">
+            {text(brief.key_takeaway)}
+          </p>
+        ) : null}
       </div>
 
       <div className="divide-y divide-border">
@@ -152,6 +161,12 @@ export function DiscoveryExecutionBrief({ output }: { output: JsonMap }) {
           <FieldGrid value={record(brief.operational_study_design)} />
         </ExecutionSection>
 
+        {records(brief.adaptive_sections).map((section, index) => (
+          <ExecutionSection key={`${text(section.title)}-${index}`} title={text(section.title) || "Research Note"}>
+            <AdaptiveSectionContent section={section} />
+          </ExecutionSection>
+        ))}
+
         {collapsedSections.map((section) =>
           <ExecutionSection key={section.title} title={section.title}>
             {section.content}
@@ -165,7 +180,9 @@ export function DiscoveryExecutionBrief({ output }: { output: JsonMap }) {
         </summary>
         <div className="mt-4 space-y-4 text-sm text-text-secondary">
           <BriefDetailSection section={{ title: "Sources", items: records(output.sources_used).map(sourceDetail) }} />
-          <BriefDetailSection section={{ title: "Tool Warnings", items: list(output.tool_warnings) }} />
+          {list(output.tool_warnings).length ? (
+            <BriefDetailSection section={{ title: "Tool Warnings", items: list(output.tool_warnings) }} />
+          ) : null}
         </div>
       </details>
     </div>
@@ -199,34 +216,76 @@ function ExecutionSection({
   );
 }
 
+function AdaptiveSectionContent({ section }: { section: JsonMap }) {
+  const content = section.content;
+  const layout = text(section.layout);
+  if (layout === "field_grid" && content && typeof content === "object" && !Array.isArray(content)) {
+    return <FieldGrid value={record(content)} />;
+  }
+  if (Array.isArray(content)) {
+    return <PlainList items={list(content)} />;
+  }
+  if (content && typeof content === "object") {
+    return <FieldGrid value={record(content)} />;
+  }
+  return <p className="text-[15px] leading-7 text-text-secondary">{text(content)}</p>;
+}
+
 function EvidenceMap({ rows }: { rows: JsonMap[] }) {
   if (!rows.length) {
     return <p className="text-sm text-text-secondary">No validated evidence map was produced.</p>;
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {rows.map((row, index) => (
-        <article className="rounded-2xl border border-border bg-slate-50 p-4" key={index}>
-          <div className="grid gap-4 md:grid-cols-[1.2fr_0.9fr]">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
-                Claim
-              </p>
-              <p className="mt-2 text-[15px] font-medium leading-7 text-text">{text(row.claim)}</p>
+        <article className="overflow-hidden rounded-3xl border border-border bg-white shadow-sm" key={index}>
+          <div className="border-b border-border bg-slate-50 px-5 py-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <EvidenceBadge tone={toneForStrength(text(row.evidence_strength))}>
+                {text(row.evidence_strength) || "Weak"}
+              </EvidenceBadge>
+              <EvidenceBadge>{text(row.evidence_tier_label) || labelize(text(row.evidence_tier))}</EvidenceBadge>
+              <EvidenceBadge>{text(row.species_context_label) || labelize(text(row.species_context))}</EvidenceBadge>
+              <EvidenceBadge>{text(row.source_count) || records(row.supporting_sources).length} source(s)</EvidenceBadge>
             </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
-                Evidence Strength
-              </p>
+            <p className="mt-3 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+              Claim {index + 1}
+            </p>
+            <p className="mt-2 text-[16px] font-semibold leading-7 text-text">{text(row.claim)}</p>
+            {text(row.evidence_role) || text(row.evidence_summary) ? (
               <p className="mt-2 text-sm leading-6 text-text-secondary">
-                {text(row.evidence_strength) || "weak"} · {labelize(text(row.evidence_tier) || "unclassified")}
-                {text(row.species_context) ? ` · ${text(row.species_context)}` : ""}
+                {text(row.evidence_role) || text(row.evidence_summary)}
               </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-0 md:grid-cols-[1.25fr_0.85fr]">
+            <div>
+              <EvidenceCell title="Linked Sources" padded>
+                <SourceLabelList sources={records(row.supporting_sources)} />
+              </EvidenceCell>
+            </div>
+            <div className="border-t border-border md:border-l md:border-t-0">
+              <EvidenceCell title="What It Means" padded>
+                {text(row.evidence_summary) || "Evidence support was not summarized."}
+              </EvidenceCell>
             </div>
           </div>
-          <div className="mt-4 grid gap-4 md:grid-cols-3">
-            <EvidenceCell title="Supporting Sources">
-              <SourceLabelList sources={records(row.supporting_sources)} />
+          <div className="grid gap-0 border-t border-border md:grid-cols-3">
+            <EvidenceCell title="Critic Check">
+              <div className="space-y-2">
+                <p>{text(row.critic_assessment) || "No critic assessment was produced."}</p>
+                {text(row.support_classification) || text(row.overclaiming_risk) ? (
+                  <p className="text-xs text-text-muted">
+                    {[labelize(text(row.support_classification)), riskLabel(text(row.overclaiming_risk))]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                ) : null}
+                {text(row.recommended_reframe) ? (
+                  <p className="text-xs text-text-muted">Reframe: {text(row.recommended_reframe)}</p>
+                ) : null}
+              </div>
             </EvidenceCell>
             <EvidenceCell title="Gap">
               {text(row.gap) || "The gap was not specified."}
@@ -241,9 +300,31 @@ function EvidenceMap({ rows }: { rows: JsonMap[] }) {
   );
 }
 
-function EvidenceCell({ title, children }: { title: string; children: ReactNode }) {
+function EvidenceBadge({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: "strong" | "moderate" | "weak" | "neutral";
+}) {
+  const toneClass =
+    tone === "strong"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+      : tone === "moderate"
+        ? "border-amber-200 bg-amber-50 text-amber-800"
+        : tone === "weak"
+          ? "border-slate-200 bg-white text-text-secondary"
+          : "border-border bg-white text-text-secondary";
   return (
-    <div>
+    <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.08em] ${toneClass}`}>
+      {children}
+    </span>
+  );
+}
+
+function EvidenceCell({ title, children, padded = false }: { title: string; children: ReactNode; padded?: boolean }) {
+  return (
+    <div className={padded ? "p-5" : "border-t border-border p-5 md:border-t-0"}>
       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">{title}</p>
       <div className="mt-2 text-sm leading-6 text-text-secondary">{children}</div>
     </div>
@@ -251,24 +332,61 @@ function EvidenceCell({ title, children }: { title: string; children: ReactNode 
 }
 
 function SourceLabelList({ sources }: { sources: JsonMap[] }) {
-  if (!sources.length) return <>No specific validated source was linked.</>;
+  if (!sources.length) {
+    return (
+      <p className="text-sm leading-6 text-text-secondary">
+        No backend-verified source is linked to this claim yet. Treat it as a research gap or hypothesis.
+      </p>
+    );
+  }
   return (
-    <ul className="space-y-2">
+    <ul className="space-y-3">
       {sources.map((source, index) => (
-        <li key={index}>
-          <span className="font-medium text-text">{text(source.title) || text(source.label)}</span>
-          <span>
-            {text(source.year_or_date) ? ` (${text(source.year_or_date)})` : ""}
-            {text(source.journal_or_source) ? ` · ${text(source.journal_or_source)}` : ""}
-            {text(source.pmid_doi_nct) ? ` · ${text(source.pmid_doi_nct)}` : ""}
-          </span>
+        <li className="rounded-2xl border border-border bg-slate-50 p-3" key={index}>
+          <p className="font-medium leading-6 text-text">{text(source.title) || text(source.label)}</p>
+          <p className="mt-1 text-xs leading-5 text-text-muted">
+            {[text(source.year_or_date), text(source.journal_or_source), text(source.pmid_doi_nct)]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <EvidenceBadge>{text(source.source_type_label) || labelize(text(source.source_type))}</EvidenceBadge>
+            <EvidenceBadge>{text(source.evidence_tier_label) || labelize(text(source.evidence_tier))}</EvidenceBadge>
+            <EvidenceBadge>{text(source.species_context_label) || labelize(text(source.species_context))}</EvidenceBadge>
+          </div>
           {text(source.what_it_supports) ? (
-            <p className="mt-1 text-xs text-text-muted">Supports: {text(source.what_it_supports)}</p>
+            <p className="mt-2 text-xs leading-5 text-text-muted">Supports: {text(source.what_it_supports)}</p>
+          ) : null}
+          {text(source.translation_limitation) ? (
+            <p className="mt-1 text-xs leading-5 text-text-muted">
+              Limitation: {text(source.translation_limitation)}
+            </p>
+          ) : null}
+          {text(source.dataset_reuse_opportunity) ? (
+            <p className="mt-1 text-xs leading-5 text-text-muted">
+              Reuse opportunity: {text(source.dataset_reuse_opportunity)}
+            </p>
           ) : null}
         </li>
       ))}
     </ul>
   );
+}
+
+function toneForStrength(value: string): "strong" | "moderate" | "weak" | "neutral" {
+  const normalized = value.toLowerCase();
+  if (normalized.includes("strong") || normalized.includes("high")) return "strong";
+  if (normalized.includes("moderate") || normalized.includes("medium") || normalized.includes("indirect")) {
+    return "moderate";
+  }
+  if (normalized.includes("weak") || normalized.includes("low")) return "weak";
+  return "neutral";
+}
+
+function riskLabel(value: string) {
+  const normalized = value.toLowerCase();
+  if (!normalized) return "";
+  return `${labelize(normalized)} overclaiming risk`;
 }
 
 function MechanisticChain({ steps }: { steps: string[] }) {

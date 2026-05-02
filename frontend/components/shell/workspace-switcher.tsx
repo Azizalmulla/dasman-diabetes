@@ -38,24 +38,29 @@ export function WorkspaceSwitcher({ currentWorkspaceId }: { currentWorkspaceId?:
   const label = current?.name ?? (currentWorkspaceId ? "Workspace" : "Workspaces");
 
   return (
-    <div ref={containerRef} className="relative px-3 pt-3">
+    <div ref={containerRef} className="relative px-4 pt-4">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-md border border-line bg-card px-3 py-2 text-left text-sm font-medium text-text hover:bg-surface-2",
+          "flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-card px-3.5 py-3 text-left text-sm font-semibold text-text shadow-sm transition-colors hover:bg-[#fffdf8]",
         )}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="truncate">{label}</span>
+        <span className="min-w-0">
+          <span className="block truncate">{label}</span>
+          <span className="block text-[11px] font-medium uppercase tracking-[0.16em] text-text-muted">
+            Research workspace
+          </span>
+        </span>
         <span aria-hidden="true" className="text-text-muted">⌄</span>
       </button>
 
       {open ? (
         <div
           role="listbox"
-          className="absolute left-3 right-3 z-20 mt-1 max-h-72 overflow-auto rounded-md border border-line bg-card py-1 shadow-sm"
+          className="absolute left-4 right-4 z-20 mt-2 max-h-72 overflow-auto rounded-2xl border border-line bg-card py-2 shadow-xl"
         >
           {!loaded ? (
             <p className="px-3 py-2 text-sm text-text-muted">Loading…</p>
@@ -71,7 +76,7 @@ export function WorkspaceSwitcher({ currentWorkspaceId }: { currentWorkspaceId?:
                   router.push(`/workspaces/${workspace.id}`);
                 }}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-2",
+                  "flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-surface",
                   workspace.id === currentWorkspaceId
                     ? "font-medium text-text"
                     : "text-text-secondary",
@@ -91,7 +96,7 @@ export function WorkspaceSwitcher({ currentWorkspaceId }: { currentWorkspaceId?:
               setOpen(false);
               router.push("/dashboard");
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-text hover:bg-surface-2"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-surface"
           >
             New workspace
           </button>

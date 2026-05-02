@@ -92,6 +92,10 @@ class IntentClassifyResponse(BaseModel):
     intent: IntentTool
     confidence: IntentConfidence
     rationale: str
+    execution_timing: str = "run_workflow_now"
+    should_start_agent_run: bool = True
+    user_requested_no_full_workflow: bool = False
+    response_style: dict[str, Any] = Field(default_factory=dict)
     missing_inputs: list[str] = Field(default_factory=list)
     clarification_question: str | None = None
     suggested_run: IntentRunRequest | None = None

@@ -5,7 +5,6 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dasman.db.base import Base
@@ -17,6 +16,7 @@ from dasman.db.models.enums import (
     enum_values,
 )
 from dasman.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from dasman.db.types import JSONB, UUID
 
 
 class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, Base):

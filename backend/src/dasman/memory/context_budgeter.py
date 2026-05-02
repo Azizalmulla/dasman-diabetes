@@ -121,6 +121,7 @@ class ContextBudgeter:
         return {
             "has_memory": True,
             "current_research_goal": _truncate(state.get("current_research_goal"), 700),
+            "research_brain": _compact_research_brain(state.get("research_brain")),
             "strongest_direction": _compact_mapping(
                 state.get("strongest_direction"),
                 [
@@ -295,6 +296,7 @@ class ContextBudgeter:
         compact = self._compact_research_state()
         return {
             "current_research_goal": compact.get("current_research_goal"),
+            "research_brain": compact.get("research_brain"),
             "strongest_direction": compact.get("strongest_direction"),
             "active_hypotheses": compact.get("active_hypotheses", [])[:2],
             "creative_provenance": compact.get("creative_provenance", [])[:2],
@@ -416,6 +418,34 @@ def _compact_mapping(value: Any, keys: list[str], max_chars: int) -> dict[str, A
         elif item not in (None, "", [], {}):
             compact[key] = _truncate(item, max_chars)
     return compact
+
+
+def _compact_research_brain(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not value.get("has_structured_memory"):
+        return {"has_structured_memory": False}
+
+    def compact_items(category: str, limit: int) -> list[dict[str, Any]]:
+        return [
+            _compact_mapping(
+                item,
+                ["statement", "confidence", "source", "metadata"],
+                360,
+            )
+            for item in _as_list(value.get(category))[:limit]
+            if isinstance(item, dict)
+        ]
+
+    return {
+        "has_structured_memory": True,
+        "research_focus": compact_items("research_focus", 3),
+        "active_hypotheses": compact_items("active_hypotheses", 4),
+        "evidence_gaps": compact_items("evidence_gaps", 4),
+        "datasets_and_modalities": compact_items("datasets_and_modalities", 4),
+        "population_context": compact_items("population_context", 3),
+        "methods_preferences": compact_items("methods_preferences", 4),
+        "rejected_or_weak_ideas": compact_items("rejected_or_weak_ideas", 3),
+        "promising_next_steps": compact_items("promising_next_steps", 5),
+    }
 
 
 def _as_list(value: Any) -> list[Any]:

@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 from dasman.memory.extractor import (
     _active_hypotheses,
+    _artifacts,
     _evidence_map,
     _mechanisms,
     _next_steps,
@@ -286,6 +289,58 @@ def test_discovery_memory_preserves_execution_brief_fields() -> None:
     ]
     assert strongest["direction"].startswith("Ramadan CGM variability")
     assert "Prospective pilot" in _next_steps(output)
+
+
+def test_research_brain_2_extracts_structured_memory_categories() -> None:
+    agent_run = SimpleNamespace(id="run-1", mode=AgentRunMode.DISCOVERY_LAB)
+    output = {
+        "discovery_execution_brief": {
+            "research_thesis": "Ramadan CGM variability may reveal retinal stress.",
+            "dasman_gcc_relevance": "Dasman can study a Kuwait-relevant Ramadan diabetes question.",
+            "evidence_map": [
+                {
+                    "claim": "Mechanism evidence supports retinal stress plausibility.",
+                    "supporting_source_ids": ["open_targets:VEGFA"],
+                    "evidence_strength": "indirect",
+                    "evidence_tier": "mechanism_evidence",
+                    "species_context": "mixed",
+                    "support_classification": "mechanism_support",
+                    "overclaiming_risk": "moderate",
+                    "critic_assessment": "Mechanism support is indirect.",
+                    "recommended_reframe": "Frame as plausibility, not clinical proof.",
+                    "gap": "Direct GCC clinical validation is missing.",
+                    "how_this_study_fills_the_gap": "Prospective GCC validation.",
+                }
+            ],
+            "primary_hypothesis": {
+                "label": "Primary Hypothesis",
+                "hypothesis": "Early-Ramadan CGM volatility predicts OCTA change.",
+            },
+            "operational_study_design": {
+                "population": "Adults with type 2 diabetes in Kuwait",
+                "required_dataset": "CGM plus OCTA",
+                "study_design": "Prospective cohort",
+            },
+            "ai_data_science_plan": {
+                "model_type": "regularized predictive model",
+                "validation_strategy": "temporal validation",
+            },
+            "execution_roadmap": {"pilot_study": "Prospective Ramadan pilot"},
+        }
+    }
+
+    brain = _artifacts(agent_run, output)["research_brain"]
+
+    assert brain["version"] == "2.0"
+    assert brain["memory_policy"]["raw_dataset_rows_included"] is False
+    assert brain["research_focus"][0]["statement"].startswith("Ramadan CGM variability")
+    assert brain["active_hypotheses"][0]["confidence"] == "inferred"
+    assert brain["evidence_gaps"][0]["metadata"]["overclaiming_risk"] == "moderate"
+    assert brain["datasets_and_modalities"][0]["statement"] == "CGM plus OCTA"
+    assert brain["population_context"][0]["statement"] == "Adults with type 2 diabetes in Kuwait"
+    assert brain["methods_preferences"][0]["statement"] == "Prospective cohort"
+    assert brain["rejected_or_weak_ideas"][0]["statement"] == "Mechanism support is indirect."
+    assert brain["promising_next_steps"][0]["statement"] == "Prospective Ramadan pilot"
 
 
 def test_memory_extracts_experiment_designer_outputs() -> None:

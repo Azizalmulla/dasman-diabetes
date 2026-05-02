@@ -136,29 +136,6 @@ async def _response_for_router(
     llm_registry: LLMRegistry,
     prompt_registry: PromptRegistry,
 ) -> IntentClassifyResponse:
-    if _should_route_combined(payload.prompt, attachments):
-        return await _validated_response(
-            db,
-            workspace=workspace,
-            payload=payload,
-            tool=IntentTool.COMBINED_ATTACHMENT_INTELLIGENCE,
-            confidence=IntentConfidence.HIGH,
-            rationale="Mixed attachments with broad synthesis request.",
-            arguments={"prompt": resolved_prompt},
-            attachments=attachments,
-            resolved_prompt=resolved_prompt,
-            router_model=None,
-        )
-
-    if _should_route_conversational(payload.prompt, attachments):
-        return IntentClassifyResponse(
-            intent=IntentTool.CONVERSATIONAL_ANSWER,
-            confidence=IntentConfidence.HIGH,
-            rationale="Direct conversational workspace question.",
-            suggested_run=None,
-            router_model=None,
-        )
-
     try:
         raw, router_model = await classify_intent(
             llm_registry=llm_registry,
@@ -173,6 +150,32 @@ async def _response_for_router(
         normalized = normalize_router_payload(raw, original_prompt=payload.prompt)
         if resolved_prompt != payload.prompt.strip():
             normalized["arguments"]["prompt"] = resolved_prompt
+        execution_response = _response_for_router_execution_decision(
+            normalized=normalized,
+            payload=payload,
+            attachments=attachments,
+            router_model=router_model,
+        )
+        if execution_response is not None:
+            return execution_response
+        preflight_question = _preflight_question_for_deep_workflow(
+            tool=normalized["tool"],
+            prompt=payload.prompt,
+            memory_context=memory_context,
+            attachments=attachments,
+        )
+        if preflight_question:
+            return _clarification_response(
+                question=preflight_question,
+                rationale="Deep research request needs a sharper scientific frame before running.",
+                router_model=router_model,
+                missing_inputs=["research_frame"],
+                response_style=_response_style_for_tool(
+                    IntentTool.ASK_CLARIFICATION,
+                    payload.prompt,
+                    attachments=attachments,
+                ),
+            )
     except (IntentRouterError, KeyError):
         return _clarification_response(
             question="I’m not sure which research workflow fits this request. Should I generate ideas, review literature, assess novelty, design a study, or write a report?",
@@ -201,6 +204,73 @@ async def _response_for_router(
     )
 
 
+def _response_for_router_execution_decision(
+    *,
+    normalized: dict,
+    payload: IntentClassifyRequest,
+    attachments: list[IntentAttachmentItem],
+    router_model: str | None,
+) -> IntentClassifyResponse | None:
+    tool = normalized["tool"]
+    execution_timing = normalized.get("execution_timing") or "run_workflow_now"
+    should_start_agent_run = normalized.get("should_start_agent_run") is True
+    user_requested_no_full_workflow = normalized.get("user_requested_no_full_workflow") is True
+    rationale = normalized["rationale"]
+
+    if tool == IntentTool.CONVERSATIONAL_ANSWER or execution_timing == "answer_now":
+        return IntentClassifyResponse(
+            intent=IntentTool.CONVERSATIONAL_ANSWER,
+            confidence=normalized["confidence"],
+            rationale=rationale,
+            execution_timing="answer_now",
+            should_start_agent_run=False,
+            user_requested_no_full_workflow=user_requested_no_full_workflow,
+            response_style=_response_style_for_tool(
+                IntentTool.CONVERSATIONAL_ANSWER,
+                payload.prompt,
+                attachments=attachments,
+            ),
+            suggested_run=None,
+            router_model=router_model,
+        )
+
+    if tool == IntentTool.ASK_CLARIFICATION or execution_timing == "ask_first":
+        question = str(normalized.get("arguments", {}).get("question") or "").strip()
+        if not question:
+            question = (
+                "Before I run a full workflow, what direction should I prioritize: complication "
+                "type, data modality, feasibility, novelty, or study design?"
+            )
+        return _clarification_response(
+            question=question,
+            rationale=rationale,
+            router_model=router_model,
+            response_style=_response_style_for_tool(
+                IntentTool.ASK_CLARIFICATION,
+                payload.prompt,
+                attachments=attachments,
+            ),
+        )
+
+    if not should_start_agent_run:
+        return IntentClassifyResponse(
+            intent=IntentTool.CONVERSATIONAL_ANSWER,
+            confidence=normalized["confidence"],
+            rationale=rationale,
+            execution_timing="answer_now",
+            should_start_agent_run=False,
+            user_requested_no_full_workflow=user_requested_no_full_workflow,
+            response_style=_response_style_for_tool(
+                IntentTool.CONVERSATIONAL_ANSWER,
+                payload.prompt,
+                attachments=attachments,
+            ),
+            suggested_run=None,
+            router_model=router_model,
+        )
+    return None
+
+
 async def _response_for_forced_tool(
     db: AsyncSession,
     *,
@@ -210,6 +280,8 @@ async def _response_for_forced_tool(
     resolved_prompt: str,
 ) -> IntentClassifyResponse:
     arguments: dict = {"prompt": resolved_prompt}
+    if payload.forced_tool == IntentTool.DISCOVERY_LAB and _asks_for_wild_testable(payload.prompt):
+        arguments["creativity_level"] = "wild"
     return await _validated_response(
         db,
         workspace=workspace,
@@ -242,6 +314,7 @@ async def _validated_response(
             question="I can route this, but I need one clarification: do you want ideas, literature review, novelty checking, study design, or a report?",
             rationale=rationale,
             router_model=router_model,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
         )
 
     if tool == IntentTool.ASK_CLARIFICATION:
@@ -250,6 +323,7 @@ async def _validated_response(
             question=question or "Which research workflow should I use for this request?",
             rationale=rationale,
             router_model=router_model,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
         )
 
     if tool == IntentTool.CONVERSATIONAL_ANSWER:
@@ -257,6 +331,10 @@ async def _validated_response(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="answer_now",
+            should_start_agent_run=False,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             suggested_run=None,
             router_model=router_model,
         )
@@ -267,6 +345,7 @@ async def _validated_response(
             question="What would you like the workstation to work on?",
             rationale=rationale,
             router_model=router_model,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
         )
 
     if tool == IntentTool.DATASET_EXPLORER:
@@ -277,6 +356,7 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["dataset_selection"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         dataset_id = (
             dataset_attachments[0].id
@@ -290,12 +370,17 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["dataset"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         await _ensure_dataset_in_workspace(db, workspace_id=workspace.id, dataset_id=dataset_id)
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.DATASET_EXPLORER.value,
                 prompt=prompt,
@@ -321,11 +406,16 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["image"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.IMAGING_ASSISTANT.value,
                 prompt=prompt,
@@ -355,11 +445,16 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["file"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.PDF_INTELLIGENCE.value,
                 prompt=prompt,
@@ -386,6 +481,7 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["attachments"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         if len({item.type for item in attachments}) < 2 and len(attachments) < 2:
             return _clarification_response(
@@ -393,11 +489,16 @@ async def _validated_response(
                 rationale=rationale,
                 router_model=router_model,
                 missing_inputs=["multiple_attachments"],
+                response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             )
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, payload.prompt, attachments=attachments),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.COMBINED_ATTACHMENT_INTELLIGENCE.value,
                 prompt=prompt,
@@ -436,13 +537,22 @@ def _text_tool_response(
     router_model: str | None,
 ) -> IntentClassifyResponse:
     if tool == IntentTool.DISCOVERY_LAB:
+        creativity_level = _allowed(
+            arguments.get("creativity_level"),
+            {"conservative", "balanced", "wild"},
+            _creativity_level_for_prompt(original_prompt),
+        )
         return IntentClassifyResponse(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.DISCOVERY_LAB.value,
-                creativity_level=_allowed(arguments.get("creativity_level"), {"conservative", "balanced", "wild"}, "balanced"),
+                creativity_level=creativity_level,
                 prompt=prompt,
                 options=_memory_options(original_prompt, prompt),
             ),
@@ -453,6 +563,10 @@ def _text_tool_response(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.LITERATURE_INTELLIGENCE.value,
                 prompt=prompt,
@@ -482,6 +596,10 @@ def _text_tool_response(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.NOVELTY_RADAR.value,
                 creativity_level=_allowed(arguments.get("strictness_level"), {"conservative", "balanced", "wild"}, "balanced"),
@@ -495,6 +613,10 @@ def _text_tool_response(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.EXPERIMENT_DESIGNER.value,
                 prompt=prompt,
@@ -517,6 +639,10 @@ def _text_tool_response(
             intent=tool,
             confidence=confidence,
             rationale=rationale,
+            execution_timing="run_workflow_now",
+            should_start_agent_run=True,
+            user_requested_no_full_workflow=False,
+            response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
             suggested_run=IntentRunRequest(
                 mode=AgentRunMode.REPORT_BUILDER.value,
                 prompt=prompt,
@@ -546,6 +672,7 @@ def _text_tool_response(
         question="I can help, but I need to know which research workflow to use.",
         rationale=rationale,
         router_model=router_model,
+        response_style=_response_style_for_tool(tool, original_prompt, attachments=[]),
     )
 
 
@@ -554,12 +681,17 @@ def _clarification_response(
     question: str,
     rationale: str,
     router_model: str | None,
+    response_style: dict | None = None,
     missing_inputs: list[str] | None = None,
 ) -> IntentClassifyResponse:
     return IntentClassifyResponse(
         intent=IntentTool.ASK_CLARIFICATION,
         confidence=IntentConfidence.LOW,
         rationale=rationale[:240],
+        execution_timing="ask_first",
+        should_start_agent_run=False,
+        user_requested_no_full_workflow=False,
+        response_style=response_style or {"mode": "clarifying_question", "depth": "short"},
         clarification_question=question[:500],
         missing_inputs=missing_inputs or [],
         suggested_run=None,
@@ -583,9 +715,18 @@ def _should_route_conversational(prompt: str, attachments: list[IntentAttachment
         "summarise this",
         "shorten ",
         "clarify ",
+        "quickly ",
+        "briefly ",
+        "just ",
     )
     conversational_phrases = (
         "in simple terms",
+        "quick answer",
+        "short answer",
+        "just answer",
+        "don't run",
+        "do not run",
+        "no full workflow",
         "make it shorter",
         "make this shorter",
         "what should i do next",
@@ -617,6 +758,9 @@ def _should_route_conversational(prompt: str, attachments: list[IntentAttachment
             "chart",
             "image",
             "paper",
+            "see",
+            "show",
+            "looking at",
         }
     ):
         deep_workflow_terms = {
@@ -631,6 +775,94 @@ def _should_route_conversational(prompt: str, attachments: list[IntentAttachment
         }
         return not any(term in text for term in deep_workflow_terms)
     return False
+
+
+def _preflight_question_for_deep_workflow(
+    *,
+    tool: IntentTool,
+    prompt: str,
+    memory_context: dict,
+    attachments: list[IntentAttachmentItem],
+) -> str | None:
+    if tool not in {
+        IntentTool.DISCOVERY_LAB,
+        IntentTool.EXPERIMENT_DESIGNER,
+        IntentTool.REPORT_BUILDER,
+    }:
+        return None
+    if attachments or memory_context.get("research_state", {}).get("has_memory") is True:
+        return None
+    text = prompt.strip().lower()
+    if len(text) > 140 and _specificity_score(text) >= 3:
+        return None
+    vague_research_terms = {
+        "research idea",
+        "new idea",
+        "diabetes idea",
+        "find something",
+        "give me an idea",
+        "make a study",
+        "write a proposal",
+        "help me research",
+    }
+    if not any(term in text for term in vague_research_terms) and _specificity_score(text) >= 2:
+        return None
+    return (
+        "I can do that, but I need a sharper research frame first: which complication or data "
+        "modality should I prioritize, and should the idea be conservative/feasible or more "
+        "outside-the-box?"
+    )
+
+
+def _specificity_score(text: str) -> int:
+    groups = [
+        {"kuwait", "gcc", "ramadan", "arab", "dasman"},
+        {"cgm", "glucose variability", "hba1c", "lab", "labs", "albumin", "egfr"},
+        {"retina", "retinopathy", "kidney", "nephropathy", "neuropathy", "cardiovascular"},
+        {"imaging", "oct", "octa", "fundus", "mri", "histology"},
+        {"cohort", "prospective", "retrospective", "pilot", "trial"},
+    ]
+    return sum(1 for group in groups if any(term in text for term in group))
+
+
+def _response_style_for_tool(
+    tool: IntentTool,
+    prompt: str,
+    *,
+    attachments: list[IntentAttachmentItem],
+) -> dict[str, str]:
+    text = prompt.strip().lower()
+    if tool == IntentTool.CONVERSATIONAL_ANSWER:
+        if _asks_for_wild_testable(text):
+            return {"mode": "wild_testable", "response_kind": "wild_testable", "depth": "focused", "presentation": "chat"}
+        if any(item.type == IntentAttachmentType.IMAGE for item in attachments):
+            return {"mode": "quick_image_explanation", "response_kind": "image_pdf_dataset_chat", "depth": "short", "presentation": "chat"}
+        if any(item.type in {IntentAttachmentType.PDF, IntentAttachmentType.OTHER} for item in attachments):
+            return {"mode": "file_summary_or_question", "response_kind": "image_pdf_dataset_chat", "depth": "concise", "presentation": "chat"}
+        if any(item.type == IntentAttachmentType.DATASET for item in attachments):
+            return {"mode": "dataset_profile_answer", "response_kind": "image_pdf_dataset_chat", "depth": "concise", "presentation": "chat"}
+        if any(term in text for term in {"critique", "stress-test", "stress test", "weakness", "flaw", "fix"}):
+            return {"mode": "critique", "response_kind": "critique", "depth": "focused", "presentation": "chat"}
+        if any(term in text for term in {"compare", "choose", "pick", "best direction", "top direction", "preflight", "before i run", "before running", "what should i do next"}):
+            return {"mode": "strategic_preflight", "response_kind": "strategic_preflight", "depth": "focused", "presentation": "chat"}
+        if any(term in text for term in {"brainstorm", "ideas", "directions", "candidates", "options"}):
+            return {"mode": "brainstorm", "response_kind": "brainstorm", "depth": "focused", "presentation": "chat"}
+        if any(term in text for term in {"briefly", "quick", "short", "simple terms"}):
+            return {"mode": "quick_answer", "response_kind": "quick_answer", "depth": "short", "presentation": "chat"}
+        return {"mode": "adaptive_chat", "response_kind": "conversational", "depth": "adaptive", "presentation": "chat"}
+    if tool == IntentTool.ASK_CLARIFICATION:
+        return {"mode": "clarifying_question", "response_kind": "quick_answer", "depth": "short", "presentation": "chat"}
+    if tool == IntentTool.DISCOVERY_LAB:
+        if _asks_for_wild_testable(text):
+            return {"mode": "wild_testable_discovery", "depth": "deep", "presentation": "brief"}
+        return {"mode": "creative_execution_brief", "depth": "deep", "presentation": "brief"}
+    if tool == IntentTool.NOVELTY_RADAR:
+        return {"mode": "critical_novelty_assessment", "depth": "focused", "presentation": "brief"}
+    if tool == IntentTool.EXPERIMENT_DESIGNER:
+        return {"mode": "study_design_blueprint", "depth": "deep", "presentation": "brief"}
+    if tool == IntentTool.REPORT_BUILDER:
+        return {"mode": "polished_research_output", "depth": "deep", "presentation": "brief"}
+    return {"mode": "structured_workflow", "depth": "focused", "presentation": "brief"}
 
 
 async def _recent_thread_chat(
@@ -780,6 +1012,7 @@ def _memory_options(
     options["original_user_prompt"] = original_prompt.strip()
     options["resolved_prompt"] = resolved_prompt.strip()
     options["prompt_was_resolved"] = original_prompt.strip() != resolved_prompt.strip()
+    options.setdefault("response_style", {"mode": "adaptive_workflow", "depth": "adaptive"})
     return options
 
 
@@ -895,3 +1128,28 @@ def _uuid_or_none(value: object) -> UUID | None:
 def _allowed(value: object, allowed: set[str], default: str) -> str:
     text = str(value or "").strip()
     return text if text in allowed else default
+
+
+def _creativity_level_for_prompt(prompt: str) -> str:
+    return "wild" if _asks_for_wild_testable(prompt.lower()) else "balanced"
+
+
+def _asks_for_wild_testable(text: str) -> bool:
+    return (
+        any(
+            term in text
+            for term in {"wild", "outside the box", "out-of-the-box", "bold", "novel", "new"}
+        )
+        and any(
+            term in text
+            for term in {
+                "testable",
+                "falsifiable",
+                "validate",
+                "validation",
+                "hypothesis",
+                "idea",
+                "discover",
+            }
+        )
+    )

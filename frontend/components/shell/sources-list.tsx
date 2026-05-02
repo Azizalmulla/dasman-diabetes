@@ -84,21 +84,21 @@ export function SourcesList({
   if (!run && !workspaceSources.length) {
     return (
       <p className="text-sm text-text-secondary">
-        Evidence from completed workflows will appear here.
+        Sources from completed research workflows will appear here.
       </p>
     );
   }
   if (sources.length === 0) {
     return (
       <p className="text-sm text-text-secondary">
-        No backend-owned evidence records were captured yet.
+        No source records have been captured yet.
       </p>
     );
   }
   return (
     <ul className="space-y-3">
       {sources.map((source) => (
-        <li key={source.source_id} className="rounded-lg border border-line bg-card px-3 py-3">
+        <li key={source.source_id} className="rounded-2xl border border-line bg-card px-3.5 py-3.5 shadow-sm">
           <div className="mb-2 flex flex-wrap gap-1.5">
             <EvidenceBadge>{sourceLabel(source)}</EvidenceBadge>
             {source.evidence_tier ? <EvidenceBadge>{cleanLabel(source.evidence_tier)}</EvidenceBadge> : null}
@@ -138,7 +138,7 @@ export function SourcesList({
             </p>
           ) : null}
           <details className="mt-2">
-            <summary className="cursor-pointer text-xs text-text-muted">Details</summary>
+            <summary className="cursor-pointer text-xs text-text-muted">Source details</summary>
             <dl className="mt-2 space-y-1 text-xs text-text-muted">
               <div>
                 <dt className="inline font-medium">Source ID: </dt>
@@ -182,7 +182,7 @@ function dedupeSources(sources: EvidenceSource[]) {
 
 function EvidenceBadge({ children }: { children: string }) {
   return (
-    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-text-muted">
+    <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-text-muted">
       {children}
     </span>
   );
