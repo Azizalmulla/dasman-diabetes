@@ -73,6 +73,7 @@ function desktopJwtSecret() {
 function desktopEnv() {
   const runtimeDir = appDataDir();
   const databasePath = path.join(runtimeDir, "dasman.sqlite3");
+  const frontendPort = process.env.DASMAN_DESKTOP_FRONTEND_PORT || DEFAULT_FRONTEND_PORT;
   const backendDir = bundledBackendDir();
   const docsDir = bundledDocsDir();
   const pythonPathParts = [
@@ -82,7 +83,14 @@ function desktopEnv() {
   return {
     ...process.env,
     APP_ENV: "desktop",
-    CORS_ORIGINS: process.env.CORS_ORIGINS || "http://127.0.0.1:3000,http://localhost:3000",
+    CORS_ORIGINS:
+      process.env.DASMAN_DESKTOP_CORS_ORIGINS ||
+      [
+        `http://127.0.0.1:${frontendPort}`,
+        `http://localhost:${frontendPort}`,
+        "http://127.0.0.1:3000",
+        "http://localhost:3000",
+      ].join(","),
     DATABASE_URL: process.env.DATABASE_URL || sqliteUrl(databasePath, true),
     SYNC_DATABASE_URL: process.env.SYNC_DATABASE_URL || sqliteUrl(databasePath, false),
     JWT_SECRET_KEY: desktopJwtSecret(),
